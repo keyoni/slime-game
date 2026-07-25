@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ITEMS, MONSTERS, SLIME_TYPES, ZONES } from '../game/content'
-import { BattleUnit, currentUnit } from '../game/combat'
+import { BattleUnit, currentUnit, slimePower } from '../game/combat'
 import { useGame } from '../game/store'
 import SlimeSprite from './SlimeSprite'
 
@@ -15,10 +15,20 @@ function ZoneSelect() {
   const unlockedZones = useGame((s) => s.unlockedZones)
   const unlockZone = useGame((s) => s.unlockZone)
   const beginBattle = useGame((s) => s.beginBattle)
+  const sendExpedition = useGame((s) => s.sendExpedition)
   const gold = useGame((s) => s.gold)
+  const zoneWins = useGame((s) => s.zoneWins)
+  const defeatedBosses = useGame((s) => s.defeatedBosses)
+  const expedition = useGame((s) => s.expedition)
+  const isBusy = useGame((s) => s.isBusy)
 
   const [team, setTeam] = useState<string[]>([])
-  const available = slimes.filter((s) => !s.job)
+  const available = slimes.filter((s) => !s.job && !isBusy(s.id))
+  const selected = team.filter((id) => available.some((s) => s.id === id))
+  const teamPower = selected.reduce((sum, id) => {
+    const s = slimes.find((x) => x.id === id)
+    return sum + (s ? slimePower(s) : 0)
+  }, 0)
 
   const toggle = (id: string) =>
     setTeam((prev) =>
@@ -27,36 +37,50 @@ function ZoneSelect() {
 
   return (
     <div className="stack">
+      <ExpeditionStatus />
       <div className="panel">
-        <div className="section-title">🎒 Pick your team (up to 3)</div>
+        <div className="row spread">
+          <div className="section-title">🎒 Pick your team (up to 3)</div>
+          {selected.length > 0 && <span className="tag">💪 Team power: {teamPower}</span>}
+        </div>
         <p className="hint" style={{ marginBottom: 10 }}>
-          Type matchups: 🔥 Fire &gt; 🍃 Leaf &gt; 🪨 Rock &gt; 💧 Aqua &gt; 🔥 Fire. Staffed slimes stay at the shop.
+          Type matchups: 🔥 Fire &gt; 🍃 Leaf &gt; 🪨 Rock &gt; 💧 Aqua &gt; 🔥 Fire. Staffed and away slimes can't come.
         </p>
         <div className="grid slimes">
           {available.map((s) => (
             <div
               key={s.id}
-              className={`slime-card ${team.includes(s.id) ? 'selected' : ''}`}
+              className={`slime-card ${selected.includes(s.id) ? 'selected' : ''}`}
               style={{ cursor: 'pointer' }}
               onClick={() => toggle(s.id)}
             >
               <SlimeSprite typeId={s.typeId} size={54} animate={false} />
               <div className="slime-name">{s.name}</div>
-              <div className="type-tag">{SLIME_TYPES[s.typeId].name} · Lv.{s.level}</div>
+              <div className="type-tag">
+                {SLIME_TYPES[s.typeId].name} · Lv.{s.level}
+                {s.gearId ? ` · ${ITEMS[s.gearId].icon}` : ''}
+              </div>
             </div>
           ))}
-          {available.length === 0 && <p className="hint">All slimes are working! Unassign someone at the Ranch.</p>}
+          {available.length === 0 && <p className="hint">Everyone is working or away! Free someone up first.</p>}
         </div>
       </div>
 
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))' }}>
         {ZONES.map((zone) => {
           const unlocked = unlockedZones.includes(zone.id)
+          const wins = zoneWins[zone.id] ?? 0
+          const bossReady = wins >= zone.bossAfterWins
+          const bossBeaten = defeatedBosses.includes(zone.id)
           const monsters = [...new Set(zone.encounters.flat())]
+          const bossMonster = MONSTERS[zone.boss[0]]
           return (
             <div className="zone-card" key={zone.id} style={{ background: zone.gradient }}>
-              <div style={{ fontSize: '1.2rem', fontWeight: 700 }}>
-                {zone.icon} {zone.name}
+              <div className="row spread">
+                <div style={{ fontSize: '1.2rem', fontWeight: 700 }}>
+                  {zone.icon} {zone.name} {bossBeaten ? '🏆' : ''}
+                </div>
+                {unlocked && <span className="tag" style={{ color: '#fff' }}>{wins} wins</span>}
               </div>
               <div style={{ fontSize: '0.85rem' }}>{zone.desc}</div>
               <div style={{ fontSize: '1.3rem' }}>
@@ -67,30 +91,129 @@ function ZoneSelect() {
                 ))}
               </div>
               {unlocked ? (
-                <div className="row">
-                  <button
-                    className="primary"
-                    disabled={team.length === 0}
-                    onClick={() => beginBattle(zone.id, team, 'manual')}
-                  >
-                    ⚔️ Fight
-                  </button>
-                  <button disabled={team.length === 0} onClick={() => beginBattle(zone.id, team, 'auto')}>
-                    ⏩ Auto-battle
-                  </button>
-                </div>
+                <>
+                  <div className="row">
+                    <button
+                      className="primary"
+                      disabled={selected.length === 0}
+                      onClick={() => beginBattle(zone.id, selected, 'manual')}
+                    >
+                      ⚔️ Fight
+                    </button>
+                    <button disabled={selected.length === 0} onClick={() => beginBattle(zone.id, selected, 'auto')}>
+                      ⏩ Auto
+                    </button>
+                    <button
+                      disabled={selected.length === 0 || !!expedition}
+                      title={expedition ? 'An expedition is already out' : `Send the team away for ${Math.round(zone.expeditionMs / 60000)} min — they battle on their own`}
+                      onClick={() => {
+                        sendExpedition(zone.id, selected)
+                        setTeam([])
+                      }}
+                    >
+                      ⛺ Expedition ({Math.round(zone.expeditionMs / 60000)}m)
+                    </button>
+                  </div>
+                  {bossReady && !bossBeaten && (
+                    <button
+                      className="danger"
+                      disabled={selected.length === 0}
+                      onClick={() => beginBattle(zone.id, selected, 'manual', true)}
+                    >
+                      {bossMonster.emoji} Challenge {bossMonster.name}!
+                    </button>
+                  )}
+                  {bossReady && bossBeaten && (
+                    <button
+                      disabled={selected.length === 0}
+                      onClick={() => beginBattle(zone.id, selected, 'manual', true)}
+                    >
+                      {bossMonster.emoji} Rematch {bossMonster.name}
+                    </button>
+                  )}
+                  {!bossReady && (
+                    <span className="hint" style={{ color: '#fff' }}>
+                      👑 Boss unlocks after {zone.bossAfterWins} wins ({wins}/{zone.bossAfterWins})
+                    </span>
+                  )}
+                </>
               ) : (
                 <button className="gold" disabled={gold < zone.unlockCost} onClick={() => unlockZone(zone.id)}>
                   🔓 Unlock ({zone.unlockCost}g)
                 </button>
               )}
-              {unlocked && team.length === 0 && <span className="hint" style={{ color: '#fff' }}>Pick a team first!</span>}
             </div>
           )
         })}
       </div>
     </div>
   )
+}
+
+function ExpeditionStatus() {
+  const expedition = useGame((s) => s.expedition)
+  const expeditionResult = useGame((s) => s.expeditionResult)
+  const collectExpedition = useGame((s) => s.collectExpedition)
+  const slimes = useGame((s) => s.slimes)
+
+  const [, force] = useState(0)
+  useEffect(() => {
+    const i = setInterval(() => force((x) => x + 1), 1000)
+    return () => clearInterval(i)
+  }, [])
+
+  if (expeditionResult) {
+    const zone = ZONES.find((z) => z.id === expeditionResult.zoneId)!
+    return (
+      <div className="panel" style={{ borderColor: 'var(--accent2)' }}>
+        <div className="section-title">
+          {expeditionResult.success ? '⛺ Expedition returned victorious!' : '⛺ Expedition returned empty-handed...'}
+        </div>
+        <div className="row" style={{ marginBottom: 10 }}>
+          {expeditionResult.success ? (
+            <>
+              <span className="tag">🪙 +{expeditionResult.gold} gold</span>
+              <span className="tag">📈 +{expeditionResult.xpEach} XP each</span>
+              {Object.entries(expeditionResult.items).map(([id, qty]) => (
+                <span className="tag" key={id}>
+                  {ITEMS[id].icon} {ITEMS[id].name} ×{qty}
+                </span>
+              ))}
+            </>
+          ) : (
+            <span className="hint">
+              The {zone.name} was too dangerous this time. The team gained a little XP from the experience.
+            </span>
+          )}
+        </div>
+        <button className="primary" onClick={collectExpedition}>💰 Welcome them home</button>
+      </div>
+    )
+  }
+
+  if (expedition) {
+    const zone = ZONES.find((z) => z.id === expedition.zoneId)!
+    const remaining = Math.max(0, Math.ceil((expedition.doneAt - Date.now()) / 1000))
+    const progress = 1 - Math.max(0, expedition.doneAt - Date.now()) / expedition.totalMs
+    const names = expedition.slimeIds
+      .map((id) => slimes.find((s) => s.id === id)?.name)
+      .filter(Boolean)
+      .join(', ')
+    return (
+      <div className="panel">
+        <div className="section-title">⛺ Expedition to {zone.icon} {zone.name}</div>
+        <p className="hint" style={{ marginBottom: 8 }}>
+          {names} {expedition.slimeIds.length > 1 ? 'are' : 'is'} out adventuring — back in{' '}
+          {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}
+        </p>
+        <div className="progress-bar">
+          <div style={{ width: `${Math.min(100, progress * 100)}%` }} />
+        </div>
+      </div>
+    )
+  }
+
+  return null
 }
 
 function BattleScreen() {
@@ -114,6 +237,11 @@ function BattleScreen() {
 
   return (
     <div className="stack">
+      {battle.boss && (
+        <div className="panel" style={{ borderColor: 'var(--danger)', padding: '8px 16px' }}>
+          <b>👑 BOSS BATTLE</b> <span className="hint">— defeat it for a guaranteed Boss Core!</span>
+        </div>
+      )}
       <div className="battlefield" style={{ background: zone.gradient }}>
         <div className="battle-side">
           {allies.map((u) => (
@@ -181,7 +309,9 @@ function BattleScreen() {
           <div className="stack">
             {battle.phase === 'won' && battle.rewards ? (
               <>
-                <div className="section-title">🎉 Victory!</div>
+                <div className="section-title">
+                  {battle.boss ? '👑 BOSS DEFEATED!' : '🎉 Victory!'}
+                </div>
                 <div className="row">
                   <span className="tag">🪙 +{battle.rewards.gold} gold</span>
                   <span className="tag">📈 +{battle.rewards.xp} team XP</span>

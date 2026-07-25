@@ -10,6 +10,7 @@ export default function Shop() {
         <Shelf />
         <Staff />
       </div>
+      <Requests />
       <div className="grid two">
         <Forge />
         <Market />
@@ -113,6 +114,43 @@ function Staff() {
             {j.icon} <b>{j.name}</b> — {j.desc}
           </div>
         ))}
+      </div>
+    </div>
+  )
+}
+
+function Requests() {
+  const requests = useGame((s) => s.requests)
+  const inventory = useGame((s) => s.inventory)
+  const fulfillRequest = useGame((s) => s.fulfillRequest)
+  const dismissRequest = useGame((s) => s.dismissRequest)
+
+  return (
+    <div className="panel">
+      <div className="section-title">📋 Customer Requests</div>
+      <p className="hint" style={{ marginBottom: 10 }}>
+        Special orders pay well above market price. New requests arrive over time.
+      </p>
+      <div className="stack">
+        {requests.length === 0 && <p className="hint">No requests right now — a customer will wander in soon...</p>}
+        {requests.map((r) => {
+          const item = ITEMS[r.itemId]
+          const have = inventory[r.itemId] ?? 0
+          return (
+            <div className="item-row" key={r.id}>
+              <span className="icon">{item.icon}</span>
+              <span className="name">
+                &ldquo;I&rsquo;m looking for <b>{item.name} ×{r.qty}</b>!&rdquo;{' '}
+                <span className="hint">(you have {have})</span>
+              </span>
+              <span className="tag new">💰 {r.reward}g</span>
+              <button className="small primary" disabled={have < r.qty} onClick={() => fulfillRequest(r.id)}>
+                Fulfill
+              </button>
+              <button className="small" onClick={() => dismissRequest(r.id)}>✕</button>
+            </div>
+          )
+        })}
       </div>
     </div>
   )
@@ -242,6 +280,9 @@ function Inventory() {
   const sellDirect = useGame((s) => s.sellDirect)
   const stock = useGame((s) => s.stock)
   const shelfSlots = useGame((s) => s.shelfSlots)
+  const hatchGoldenEgg = useGame((s) => s.hatchGoldenEgg)
+  const slimeCount = useGame((s) => s.slimes.length)
+  const capacity = useGame((s) => s.capacity)
 
   const entries = Object.entries(inventory).filter(([, qty]) => qty > 0)
   const shelfFull = (id: string) => !(id in stock) && Object.keys(stock).length >= shelfSlots
@@ -261,6 +302,16 @@ function Inventory() {
               {ITEMS[id].name} <span className="hint">({ITEMS[id].value}g)</span>
             </span>
             <span className="qty">×{qty}</span>
+            {id === 'golden_egg' && (
+              <button
+                className="small gold"
+                disabled={slimeCount >= capacity}
+                onClick={hatchGoldenEgg}
+                title={slimeCount >= capacity ? 'Ranch is full!' : 'Hatch a Gold Slime!'}
+              >
+                🐣 Hatch
+              </button>
+            )}
             <button className="small primary" disabled={shelfFull(id)} onClick={() => stockItem(id, qty)}>
               Stock
             </button>

@@ -1,4 +1,4 @@
-import { HYBRIDS, SLIME_TYPES } from '../game/content'
+import { HYBRIDS, SLIME_TYPES, TRAITS } from '../game/content'
 import { useGame } from '../game/store'
 import SlimeSprite from './SlimeSprite'
 
@@ -8,7 +8,8 @@ export default function Slimepedia() {
   const types = Object.values(SLIME_TYPES)
 
   const hint = (typeId: string): string => {
-    if (typeId === 'gold') return 'A rare surprise from any combination...'
+    if (typeId === 'gold') return 'A rare surprise from any combination... or hatch a certain egg.'
+    if (typeId === 'prism') return 'Combine two different hybrid slimes...'
     const pair = Object.entries(HYBRIDS).find(([, hybrid]) => hybrid === typeId)?.[0]
     if (pair) {
       const [a, b] = pair.split('+')
@@ -43,6 +44,19 @@ export default function Slimepedia() {
               </div>
             )
           })}
+        </div>
+      </div>
+      <div className="panel">
+        <div className="section-title">🎭 Slime Traits</div>
+        <p className="hint" style={{ marginBottom: 8 }}>
+          Every slime is born with one personality trait:
+        </p>
+        <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
+          {Object.values(TRAITS).map((t) => (
+            <div className="hint" key={t.id}>
+              {t.icon} <b style={{ color: 'var(--text)' }}>{t.name}</b> — {t.desc}
+            </div>
+          ))}
         </div>
       </div>
       <div className="panel">

@@ -112,6 +112,14 @@ function Accessory({ typeId }: { typeId: string }) {
           <circle cx="26" cy="38" r="4" />
         </g>
       )
+    case 'prism':
+      return (
+        <g fill="none" strokeWidth="4" strokeLinecap="round">
+          <path d="M28 12 A26 26 0 0 1 72 12" stroke="#ef5350" />
+          <path d="M32 16 A20 20 0 0 1 68 16" stroke="#ffd54f" />
+          <path d="M36 20 A14 14 0 0 1 64 20" stroke="#4fc3f7" />
+        </g>
+      )
     case 'gold':
       return (
         <g>

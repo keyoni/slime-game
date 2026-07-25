@@ -1,5 +1,5 @@
 import {
-  ElementId, LootDrop, MONSTERS, SLIME_TYPES, SkillDef, ZoneDef,
+  ElementId, ITEMS, LootDrop, MONSTERS, SLIME_TYPES, SkillDef, ZoneDef,
   effectiveness, slimeAtk, slimeMaxHp,
 } from './content'
 import type { Slime } from './store'
@@ -41,6 +41,7 @@ export interface BattleState {
   units: BattleUnit[]
   order: string[] // uids remaining to act this round
   phase: 'active' | 'won' | 'lost'
+  boss: boolean
   log: string[]
   lastActionAt: number
   rewards: BattleRewards | null
@@ -51,15 +52,28 @@ const nextUid = () => `u${++uidCounter}_${Math.floor(Math.random() * 1e6)}`
 
 export function makeAllyUnit(s: Slime): BattleUnit {
   const t = SLIME_TYPES[s.typeId]
+  const gear = s.gearId ? ITEMS[s.gearId]?.gear : undefined
+  let maxHp = slimeMaxHp(s.typeId, s.level) + (gear?.hp ?? 0)
+  let atk = slimeAtk(s.typeId, s.level) + (gear?.atk ?? 0)
+  let spd = t.spd + (gear?.spd ?? 0)
+  if (s.trait === 'sturdy') maxHp = Math.round(maxHp * 1.15)
+  if (s.trait === 'brave') atk = Math.round(atk * 1.15)
+  if (s.trait === 'swift') spd += 2
   return {
     uid: nextUid(), name: s.name, side: 'ally',
-    hp: slimeMaxHp(s.typeId, s.level), maxHp: slimeMaxHp(s.typeId, s.level),
-    atk: slimeAtk(s.typeId, s.level), spd: t.spd, level: s.level,
+    hp: maxHp, maxHp,
+    atk, spd, level: s.level,
     element: t.element, defElements: t.defElements,
     skill: t.skill, cdLeft: 0, defending: false,
     slimeId: s.id, typeId: s.typeId,
     gold: 0, xpReward: 0, loot: [],
   }
+}
+
+/** Rough strength rating used for expedition success odds. */
+export function slimePower(s: Slime): number {
+  const u = makeAllyUnit(s)
+  return Math.round(u.atk * 2 + u.maxHp / 2 + u.spd + s.level * 2)
 }
 
 export function makeEnemyUnit(monsterId: string): BattleUnit {
@@ -75,12 +89,18 @@ export function makeEnemyUnit(monsterId: string): BattleUnit {
   }
 }
 
-export function startBattle(zone: ZoneDef, team: Slime[], mode: BattleMode): BattleState {
-  const group = zone.encounters[Math.floor(Math.random() * zone.encounters.length)]
+export function startBattle(zone: ZoneDef, team: Slime[], mode: BattleMode, boss = false): BattleState {
+  const group = boss
+    ? zone.boss
+    : zone.encounters[Math.floor(Math.random() * zone.encounters.length)]
   const units = [...team.map(makeAllyUnit), ...group.map(makeEnemyUnit)]
   const state: BattleState = {
-    zoneId: zone.id, mode, units, order: [], phase: 'active',
-    log: [`Your team ventures into ${zone.name}...`],
+    zoneId: zone.id, mode, units, order: [], phase: 'active', boss,
+    log: [
+      boss
+        ? `⚠️ The boss of ${zone.name} emerges!`
+        : `Your team ventures into ${zone.name}...`,
+    ],
     lastActionAt: Date.now(), rewards: null,
   }
   newRound(state)

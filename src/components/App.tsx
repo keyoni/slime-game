@@ -20,6 +20,7 @@ export default function App() {
   const slimeCount = useGame((s) => s.slimes.length)
   const capacity = useGame((s) => s.capacity)
   const battle = useGame((s) => s.battle)
+  const expeditionResult = useGame((s) => s.expeditionResult)
   const tick = useGame((s) => s.tick)
 
   useEffect(() => {
@@ -50,7 +51,7 @@ export default function App() {
             onClick={() => setTab(t.id)}
           >
             {t.label}
-            {t.id === 'adventure' && battle ? ' ❗' : ''}
+            {t.id === 'adventure' && (battle || expeditionResult) ? ' ❗' : ''}
           </button>
         ))}
       </div>
