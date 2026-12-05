@@ -1,0 +1,172 @@
+# Slime odd-jobs shop: design draft (levels 1 to 3)
+
+A draft to argue with, not a spec. It replaces the tab-and-button format of
+the current Slime Shop with point-and-click rooms and a town map, and moves
+the heart of the game from fighting to finding out what slimes are good for.
+Inspiration: slime-tamer stories like *By the Grace of the Gods*, where every
+new kind of slime solves a real problem and a business grows out of that.
+
+## The idea in one paragraph
+
+You are a rookie adventurer who is better with slimes than with a sword. You
+run an odd-jobs shop in a small town. Slimes become new kinds depending on
+what they eat, and every kind is good at some chore. Townsfolk bring problems
+to the counter, your slimes fix them, and the coin buys gear for guild
+quests, which is where new things to feed slimes come from.
+
+## The loop
+
+```
+quests and foraging  ->  new feed  ->  new slime kinds  ->  new shop services
+        ^                                                          |
+        +----------  better gear  <-----  coin and reputation  <---+
+```
+
+## A day
+
+1. **Morning**: place slimes at the shop's stations and open the door.
+2. **Day**: go out on the town map for one outing (a quest or a foraging
+   trip), with up to two slimes. The shop runs without you.
+3. **Evening**: read the day's takings, feed, research, combine.
+
+The choice that makes it a game: **a slime at a station cannot come on the
+quest.** Your best Balm slime either heals you in the quarry or tends the
+florist's plants. Hybrids and a growing staff are how you stop having to
+choose.
+
+Proposed in place of the current real-time timers. Open question 1.
+
+## Slimes
+
+Every slime starts as a **Dew** slime. Feeding it the same kind of thing a
+few times turns it into that line. Slimes level by working (shop jobs and
+quests), and a well-fed, high-level slime **splits** in two, which is how the
+staff grows.
+
+A first sketch of the kinds (`art/slimes.model.js`, drawn with the Toon Lab):
+
+![The eleven slime kinds](slimes-sketch.png)
+
+### Diet lines
+
+| Slime | Eats | Odd jobs | On a quest |
+|---|---|---|---|
+| **Scrub** | grime, soot, stains | washes laundry, floors, chimneys | wipes poison and muck off the party |
+| **Tack** | tree sap, resin | glues, patches, waterproofs | sticks a monster in place for a turn |
+| **Balm** | herbs, petals | tends plants, soothes scrapes, scents linen | heals |
+| **Tin** | rust, ore crumbs | de-rusts, sharpens, fixes tools | wraps your arm as a shield |
+| **Kiln** | embers, charcoal | dries, warms, bakes | burns |
+| **Gobble** | scraps, rubbish | hauls junk, clears drains, leaves compost | sniffs out extra loot |
+
+### Fusions (combine two lines)
+
+| Slime | From | What is new |
+|---|---|---|
+| **Steam** | Scrub + Kiln | washes, dries and presses in one step |
+| **Solder** | Tack + Tin | mends metal properly, and upgrades your own gear |
+| **Tonic** | Balm + Gobble | brews tonics from scraps, to sell or to drink on quests |
+
+### Rare (a diet only found on quests)
+
+| Slime | Eats | Use |
+|---|---|---|
+| **Glow** | glowcap mushrooms from the marsh | lights lamps and signs; shows hidden things on night quests |
+
+### Huddle (level 3)
+
+Three slimes of one kind can huddle into one **big** slime for a large job or
+a boss, then come apart again.
+
+### Traits
+
+Keep the six traits (Brave, Sturdy, Swift, Clever, Charming, Hungry) and
+reword them so each matters in both the shop and on quests.
+
+## The shop
+
+- An **order** is an item with one or more needs, in order: a muddy coat is
+  *wash, then dry*; a rusty scythe is *de-rust, then sharpen*.
+- A **station** holds one slime. The row of stations is the pipeline.
+- **Good combos**, in the order they unlock:
+  1. **Coverage**: every need has a slime that can do it.
+  2. **Fusion**: one hybrid does two steps and frees a station.
+  3. **Duos**: named pairs side by side give a bonus, found by trying and
+     kept in the notebook. Examples: Scrub + Kiln "Wash and dry" (faster),
+     Scrub + Balm "Fresh linen" (bigger tips), Tack + Tin "Good as new"
+     (repairs last longer).
+- An order you cannot fill yet stays pinned to the board as a **hint** at a
+  slime you have not found.
+- Level 3 adds **contracts**: a standing daily order (the inn's laundry) that
+  pays every day a slime is kept on it.
+
+## Adventuring
+
+Small on purpose. You are the adventurer; slimes are your kit.
+
+- **Party**: you plus up to two slimes.
+- **You**: strike, guard, use an item. **Each slime**: its one trick from the
+  table above, on a cooldown.
+- **Quests** come from the guild board: *gather* (fetch things, maybe one
+  fight), *hunt* (clear two or three fights), and *call-outs* (take the
+  right slime to a job in town, no fighting).
+- **Gear** has three slots: weapon, armor, charm. One tier per level, and the
+  best tier is made by your own slimes.
+- The existing turn-based combat code is reframed (party = you + two slimes)
+  and the element chart is dropped.
+
+## The town map
+
+A painted map. Click a place to go there. Places appear as you rank up.
+
+| Place | From | What it is for |
+|---|---|---|
+| Shop and yard | start | stations, counter; slimes live in the yard |
+| Guild hall | start | quest board, rank-ups |
+| Market square | start | buy feed and gear, sell extras |
+| Mill meadow | level 1 | sap, herbs; first fights |
+| Tavern row | level 2 | call-out jobs; soot and scraps |
+| Old quarry | level 2 | rust, ore, embers; tougher fights |
+| Glowmarsh | level 3 | glowcaps; night quests |
+| Hilltop manor | level 3 | contracts and big jobs |
+
+## The three levels
+
+| | Level 1: New in town | Level 2: Known in town | Level 3: Worth crossing town for |
+|---|---|---|---|
+| **Slimes** | Dew, Scrub, Tack, Balm | Tin, Kiln, Gobble; fusions Steam and Solder; splitting | Tonic, Glow; the huddle |
+| **Shop** | 2 stations, one-need orders | 3 stations, two-need orders, duos | 4 stations, contracts |
+| **Quests** | gather, first hunts | hunts, call-outs | night quests, big jobs |
+| **Gear** | hand-me-downs | guild-issue iron, Solder upgrades | slime-made (waterproof cloak, Tin buckler) |
+| **Rank-up** | clear out the guild's cellar: one cleaning job and one fight | the thing living in the quarry | unblock the town's old waterworks: a dungeon that is also a cleaning job |
+
+Each rank-up needs both halves of the game: the right slimes for the job and
+enough gear for the fight. Nothing past level 3 is scoped.
+
+## What to build first
+
+Level 1 only, in this order:
+
+1. The yard: slimes wander, feed by dragging, Dew becomes Scrub / Tack / Balm.
+2. The shop floor: two stations, customers, one-need orders, the hint board.
+3. The day cycle and the town map with four places.
+4. The guild board and the meadow: gather quests, one kind of fight.
+5. The notebook (lines found, orders seen).
+
+## From the current code
+
+- **Keeps**: traits, combine odds, the turn-based combat engine, expeditions
+  (as foraging), customer requests (as orders), saving.
+- **Goes**: the fire / aqua / leaf / rock chart, the loot shelf, the forge as
+  a separate screen.
+- **Art**: drawn with the Toon Lab library (`keyoni/exploring-2d-graphics`),
+  copied in the way its guide describes. Slimes are its `blob` body plan.
+
+## Open questions
+
+1. Day cycle (above) or keep real-time timers?
+2. Is the adventurer a set character or one the player dresses and names?
+3. Do slimes come along in fights as described, or does the adventurer fight
+   alone and slimes only help between fights?
+4. How many slimes at the end of level 3: a dozen you know by name, or a
+   crowd of forty?
+5. Slime names: the working names above are placeholders.
