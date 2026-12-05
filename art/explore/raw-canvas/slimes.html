@@ -1,0 +1,753 @@
+<!doctype html>
+<!--
+  Slime look exploration: plain Canvas 2D, no library.
+
+  The idea: a slime is a MASK (a smooth closed curve plus any drips, beads or
+  skin bubbles, filled into an offscreen canvas) and everything soft about it
+  is made from that mask with blur and compositing:
+    shadow + caustic  -> the mask sheared onto the floor, blurred, multiplied
+    refraction        -> a snapshot of what is behind, magnified inside the mask
+    tint + milk       -> a gradient multiplied (stains what is behind) then
+                         laid over thinly (the jelly's own body)
+    pooled rim        -> colour everywhere, minus a blurred mask shifted up
+    contents          -> core, bubbles, leaf... drawn inside, veiled by the tint
+    wet lights        -> soft and crisp speculars, a rim-light crescent
+  The picture is a pure function of SCENE (data) + a seed + a time t.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Slimes: raw canvas</title>
+<style>html,body{margin:0;background:#2a2622}canvas{display:block}</style>
+</head>
+<body>
+<canvas id="c" width="1600" height="900"></canvas>
+<script>
+'use strict';
+const W = 1600, H = 900;
+const BACK_Y = 380;   // where the counter top meets the wall
+const EDGE_Y = 700;   // the counter's front edge
+const LIP = 22;       // the rounded nosing under the edge
+const TAU = Math.PI * 2;
+
+// ---------- seeded randomness ----------
+function rngOf(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+// ---------- the data ----------
+const SCENE = {
+  seed: 7,
+  slimes: [
+    {
+      kind: 'scrub', seed: 11, x: 335, y: 606, w: 410, h: 208, d: 38,
+      ex: 0.8, ey: 0.86, wob: 0.04, lean: 0.02, eq: 0.13,
+      // the skin rides over the cup, its handle, climbs the spoon a little, and slumps out low on the left
+      bumps: [{ a: 1.42, s: 0.42, r: 16 }, { a: 0.4, s: 0.3, r: 12 }, { a: 1.02, s: 0.1, r: 13 }, { a: 2.85, s: 0.3, r: 18 }, { a: 2.2, s: 0.25, r: -9 }],
+      mag: 1.1, shift: -8, frost: 0.7, tintA: 0.8, milk: 0.26, rimA: 0.62, rimBlur: 20, pool: 12,
+      col: { light: '#e9f6fd', mid: '#a8d6ee', deep: '#5c8fc4', glow: '#f6feff', shadow: '#5f7fa6' },
+    },
+    {
+      kind: 'kiln', seed: 23, x: 752, y: 580, w: 356, h: 206, d: 36,
+      ex: 1.02, ey: 1.0, wob: 0.03, lean: 0.05, eq: 0.18,
+      bumps: [{ a: 2.6, s: 0.4, r: 8 }],
+      // squeezed against Tin: a flat facet where they meet, and the squeezed part rises
+      press: { x: 904, y: 592, k: 0.05, side: 1, gap: 1, spread: 60, bulge: 7, bow: 14, bowY: 530, bowH: 96 },
+      mag: 1.13, shift: -6, frost: 0.7, haze: 3, tintA: 0.78, milk: 0.14, rimA: 0.55, rimBlur: 22, pool: 12,
+      col: { light: '#ffe2d3', mid: '#f6a593', deep: '#c85f62', glow: '#ffe8b4', shadow: '#a6626a' },
+    },
+    {
+      kind: 'tin', seed: 31, x: 1058, y: 594, w: 384, h: 122, d: 48,
+      ex: 0.96, ey: 0.98, wob: 0.03, lean: -0.03, eq: 0.3,
+      press: { x: 904, y: 592, k: 0.05, side: -1, gap: 1, spread: 90, bulge: 14, bow: 14, bowY: 530, bowH: 96 },
+      mag: 1.18, shift: -4, frost: 1.0, tintA: 0.88, milk: 0.26, rimA: 0.82, rimBlur: 16, pool: 10,
+      col: { light: '#eceef6', mid: '#aeb5cc', deep: '#555d82', glow: '#ffffff', shadow: '#4a506c' },
+    },
+    {
+      kind: 'tack', seed: 47, x: 1368, y: 664, w: 310, h: 178, d: 36,
+      ex: 0.86, ey: 0.92, wob: 0.026, lean: 0.1, foot: 0.12,
+      peak: { x: -34, w: 52, h: 20 },
+      drips: [{ x: 1332, len: 118, wd: 30 }, { x: 1262, len: 62, wd: 19 }, { x: 1428, len: 34, wd: 22 }],
+      mag: 1.16, shift: -6, frost: 1.0, tintA: 0.9, milk: 0.2, rimA: 0.6, rimBlur: 22, pool: 16,
+      col: { light: '#fdeab8', mid: '#f2bf66', deep: '#b9772c', glow: '#fff5c9', shadow: '#9a6a3c' },
+    },
+  ],
+};
+
+// ---------- small drawing helpers ----------
+function mk() { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; }
+
+function wobLine(c, x1, y1, x2, y2, r, amp = 1.2, segs = 8) {
+  c.beginPath(); c.moveTo(x1, y1);
+  for (let i = 1; i <= segs; i++) {
+    const u = i / segs;
+    c.lineTo(x1 + (x2 - x1) * u + (r() - 0.5) * amp * 2, y1 + (y2 - y1) * u + (r() - 0.5) * amp * 2);
+  }
+  c.stroke();
+}
+
+// a closed Catmull-Rom curve through points
+function smoothPath(c, pts) {
+  const n = pts.length;
+  c.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 0; i < n; i++) {
+    const p0 = pts[(i - 1 + n) % n], p1 = pts[i], p2 = pts[(i + 1) % n], p3 = pts[(i + 2) % n];
+    c.bezierCurveTo(p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6,
+      p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6, p2[0], p2[1]);
+  }
+  c.closePath();
+}
+
+function blob(c, x, y, rx, ry, rot = 0) { c.beginPath(); c.ellipse(x, y, rx, ry, rot, 0, TAU); c.fill(); }
+
+// clear a scratch canvas, draw into it, keep only what is inside the mask
+function masked(tmp, mask, drawFn) {
+  const c = tmp.getContext('2d');
+  c.setTransform(1, 0, 0, 1, 0, 0); c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1; c.filter = 'none';
+  c.clearRect(0, 0, W, H);
+  c.save(); drawFn(c); c.restore();
+  if (mask) { c.save(); c.globalCompositeOperation = 'destination-in'; c.drawImage(mask, 0, 0); c.restore(); }
+  return tmp;
+}
+function put(ctx, img, op, alpha, filter) {
+  ctx.save();
+  ctx.globalCompositeOperation = op || 'source-over';
+  ctx.globalAlpha = alpha == null ? 1 : alpha;
+  if (filter) ctx.filter = filter;
+  ctx.drawImage(img, 0, 0);
+  ctx.restore();
+}
+// colour that stays only near the inside of the mask's edge (thicker where the
+// blurred eraser is shifted away from)
+function innerRim(tmp, mask, color, blur, dx, dy, passes = 1, clear = null) {
+  return masked(tmp, mask, (c) => {
+    c.fillStyle = color; c.fillRect(0, 0, W, H);
+    c.globalCompositeOperation = 'destination-out';
+    c.filter = `blur(${blur}px)`;
+    for (let k = 0; k < passes; k++) c.drawImage(mask, dx, dy);
+    if (clear) { c.filter = 'blur(2px)'; c.fillStyle = 'rgba(0,0,0,.75)'; for (const b of clear) blob(c, b[0] - b[2] * 0.1, b[1] - b[3] * 0.15, b[2] * 0.7, b[3] * 0.65); }
+  });
+}
+
+// ---------- the body curve ----------
+function softplus(z) { return z > 30 ? z : Math.log(1 + Math.exp(z)); }
+function angDiff(a, b) { let d = a - b; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; }
+
+function bodyPoints(s, t) {
+  const N = 110, pts = [];
+  const r = rngOf(s.seed);
+  const ph = [r() * TAU, r() * TAU, r() * TAU];
+  for (let i = 0; i < N; i++) {
+    const a = i / N * TAU, c = Math.cos(a), sn = Math.sin(a);
+    let x = (s.w / 2) * Math.sign(c) * Math.pow(Math.abs(c), s.ex);
+    const e = (s.eq || 0) * s.h;                          // the belly line: widest above the floor, rounding under
+    let y = sn >= 0 ? -e - (s.h - e) * Math.pow(sn, s.ey) : -e + (s.d + e) * Math.pow(-sn, 0.9);
+    const wob = 1 + s.wob * (Math.sin(2 * a + ph[0] + t * 0.9) * 0.6 + Math.sin(3 * a + ph[1] - t * 1.3) * 0.45 + Math.sin(5 * a + ph[2] + t) * 0.2);
+    x *= wob; if (sn >= 0) y *= wob;
+    if (s.tuck) x *= 1 - s.tuck * Math.exp(-Math.pow(y / (0.15 * s.h), 2));     // a full skin tucks in where it rests
+    if (s.foot) x *= 1 + s.foot * Math.exp(-Math.pow(y / (0.15 * s.h), 2));      // it wets the board: a spreading foot
+    if (s.lean && sn >= 0) x += s.lean * -y;
+    if (s.peak && sn >= 0) {                                                       // a pulled, sagging tip
+      const g = Math.exp(-Math.pow((x - s.peak.x) / s.peak.w, 2));
+      y -= s.peak.h * g; x += 6 * g;
+    }
+    if (s.bumps) for (const b of s.bumps) {
+      const da = angDiff(a, b.a), g = Math.exp(-(da * da) / (b.s * b.s));
+      x += c * b.r * g; y -= sn * b.r * g;
+    }
+    x += s.x; y += s.y;
+    if (s.press) {                                                                 // squeezed against a neighbour
+      const p = s.press;
+      let sx = p.x + p.k * (p.y - y);
+      if (p.top != null) sx += softplus((p.top - y) * 0.06) / 0.06 * 0.7;        // above the neighbour, the wall falls away
+      if (p.bow) sx -= p.bow * Math.max(0, 1 - Math.pow((y - p.bowY) / p.bowH, 2));  // the heavier one dents the softer one
+      const over = (x - sx) * p.side;
+      const k = 0.09;
+      const o2 = -p.gap - softplus(-(over + p.gap) * k) / k;
+      const near = Math.exp(-Math.pow((o2 + p.gap) / p.spread, 2));
+      x = sx + p.side * o2;
+      if (sn >= 0) y -= p.bulge * near * Math.min(1, (s.y - y) / (s.h * 0.5));    // the squeezed part rises
+    }
+    pts.push([x, y]);
+  }
+  return pts;
+}
+
+function dripPath(c, x, top, len, wd) {
+  const br = wd * 0.62, n = wd * 0.36, by = top + len;
+  c.beginPath();
+  c.moveTo(x - wd * 2.0, top);
+  c.bezierCurveTo(x - wd * 0.9, top + 2, x - n * 1.2, top + len * 0.25, x - n, top + len * 0.55);
+  c.bezierCurveTo(x - n, by - br * 1.4, x - br, by - br * 0.9, x - br, by);
+  c.bezierCurveTo(x - br, by + br * 1.25, x + br, by + br * 1.25, x + br, by);
+  c.bezierCurveTo(x + br, by - br * 0.9, x + n, by - br * 1.4, x + n, top + len * 0.55);
+  c.bezierCurveTo(x + n * 1.2, top + len * 0.25, x + wd * 0.9, top + 2, x + wd * 2.0, top);
+  c.closePath();
+  c.fill();
+}
+
+// things that share the skin (so they get every pass): drips, skin bubbles, beads
+function extras(s) {
+  const r = rngOf(s.seed + 100);
+  const e = { skinBubbles: [], beads: [], drop: null };
+  if (s.kind === 'scrub') {
+    const idx = [7, 11, 14, 19, 22, 26, 37];
+    for (const i of idx) {
+      const p = s.pts[i], rad = 8 + r() * 13;
+      const dx = s.x - p[0], dy = (s.y - s.h * 0.4) - p[1], L = Math.hypot(dx, dy);
+      e.skinBubbles.push([p[0] + dx / L * rad * 0.25, p[1] + dy / L * rad * 0.25, rad]);
+    }
+  }
+  if (s.kind === 'scrub') e.beads = [[92, 652, 15, 7.5], [60, 636, 7, 3.6], [566, 640, 9, 4.6]];
+  if (s.kind === 'tin') {
+    e.beads = [[1010, 676, 17, 10], [1052, 686, 8, 5], [968, 662, 6, 3.8], [1090, 672, 4.5, 3]];
+  }
+  if (s.kind === 'tack') e.drop = [1334, 868, 9];
+  return e;
+}
+
+function fillMask(c, s) {
+  c.fillStyle = '#000';
+  c.beginPath(); smoothPath(c, s.pts); c.fill();
+  const e = s.extras;
+  for (const b of e.skinBubbles) { c.beginPath(); c.arc(b[0], b[1], b[2], 0, TAU); c.fill(); }
+  for (const b of e.beads) blob(c, b[0], b[1], b[2], b[3]);
+  if (s.drips) for (const d of s.drips) dripPath(c, d.x, EDGE_Y - 14, d.len, d.wd);
+  if (e.drop) {
+    const [x, y, rr] = e.drop;
+    c.beginPath(); c.moveTo(x, y - rr * 2.6);
+    c.bezierCurveTo(x + rr * 0.3, y - rr, x + rr, y - rr * 0.5, x + rr, y);
+    c.arc(x, y, rr, 0, Math.PI);
+    c.bezierCurveTo(x - rr, y - rr * 0.5, x - rr * 0.3, y - rr, x, y - rr * 2.6);
+    c.fill();
+  }
+}
+
+// ---------- the shop ----------
+function boardX(x0, y) { return 800 + (x0 - 800) * ((y + 1500) / (EDGE_Y + 1500)); }
+
+function drawShop(ctx, scene) {
+  const r = rngOf(scene.seed);
+  // wall: plaster
+  let g = ctx.createLinearGradient(0, 0, 0, BACK_Y);
+  g.addColorStop(0, '#efe6d5'); g.addColorStop(1, '#e7dcc8');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, BACK_Y);
+  // a shelf with jars, kept quiet
+  ctx.fillStyle = '#d9c3a2'; ctx.fillRect(940, 150, 640, 14);
+  ctx.fillStyle = 'rgba(120,95,70,.18)'; ctx.fillRect(940, 164, 640, 7);
+  const jars = [['#c9dcd6', 50, 74], ['#e6cfc6', 42, 58], ['#d6d2e2', 58, 90], ['#e4dcb8', 46, 66], ['#cfdcc6', 40, 52], ['#e2cdb6', 54, 80]];
+  let jx = 985;
+  for (const [col, jw, jh] of jars) {
+    ctx.fillStyle = col; ctx.beginPath(); ctx.roundRect(jx, 150 - jh, jw, jh, 9); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(jx + 6, 150 - jh + 10, 5, jh - 22);
+    ctx.fillStyle = '#c8b294'; ctx.beginPath(); ctx.roundRect(jx + 5, 150 - jh - 8, jw - 10, 10, 3); ctx.fill();
+    jx += jw + 34 + r() * 22;
+  }
+  // beadboard wainscot: a pattern to see through the slimes
+  ctx.fillStyle = '#d3ddc9'; ctx.fillRect(0, 232, W, BACK_Y - 232);
+  for (let x = -10; x < W; x += 46) {
+    ctx.strokeStyle = 'rgba(128,150,128,.5)'; ctx.lineWidth = 2; wobLine(ctx, x, 244, x, BACK_Y, r, 0.6, 5);
+    ctx.strokeStyle = 'rgba(255,255,255,.4)'; ctx.lineWidth = 1.5; wobLine(ctx, x + 3, 244, x + 3, BACK_Y, r, 0.6, 5);
+  }
+  ctx.fillStyle = '#e2e9d8'; ctx.fillRect(0, 226, W, 16);
+  ctx.fillStyle = 'rgba(110,130,110,.3)'; ctx.fillRect(0, 242, W, 4);
+
+  // counter top: boards running away from us
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, BACK_Y, W, EDGE_Y - BACK_Y); ctx.clip();
+  ctx.fillStyle = '#e6cfaa'; ctx.fillRect(0, BACK_Y, W, EDGE_Y - BACK_Y);
+  const tones = ['#e9d3ae', '#e2c9a2', '#ecd8b6', '#dfc59c', '#e6ceac'];
+  let x0 = -420;
+  while (x0 < 2050) {
+    const bw = 128 + r() * 44, x1 = x0 + bw;
+    ctx.fillStyle = tones[Math.floor(r() * tones.length)];
+    ctx.beginPath();
+    ctx.moveTo(boardX(x0, BACK_Y), BACK_Y); ctx.lineTo(boardX(x1, BACK_Y), BACK_Y);
+    ctx.lineTo(boardX(x1, EDGE_Y), EDGE_Y); ctx.lineTo(boardX(x0, EDGE_Y), EDGE_Y); ctx.fill();
+    // grain
+    ctx.strokeStyle = 'rgba(150,112,70,.16)'; ctx.lineWidth = 1.4;
+    for (let k = 0; k < 4; k++) {
+      const gx = x0 + bw * (0.15 + 0.7 * r());
+      const ya = BACK_Y + r() * 200, yb = ya + 60 + r() * 220;
+      wobLine(ctx, boardX(gx, ya), ya, boardX(gx + (r() - 0.5) * 14, yb), yb, r, 1.5, 6);
+    }
+    // an end joint, sometimes a knot
+    if (r() < 0.75) {
+      const jy = BACK_Y + 40 + r() * 250;
+      ctx.strokeStyle = 'rgba(128,92,58,.7)'; ctx.lineWidth = 2.2;
+      wobLine(ctx, boardX(x0, jy), jy, boardX(x1, jy), jy, r, 0.7, 4);
+    }
+    if (r() < 0.4) {
+      const ky = BACK_Y + 40 + r() * 260, kx = boardX(x0 + bw * (0.3 + 0.4 * r()), ky);
+      ctx.strokeStyle = 'rgba(140,100,62,.4)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.ellipse(kx, ky, 9, 4.5, 0.2, 0, TAU); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(kx, ky, 4, 2, 0.2, 0, TAU); ctx.stroke();
+    }
+    // the seam
+    ctx.strokeStyle = 'rgba(128,92,58,.8)'; ctx.lineWidth = 2.8;
+    wobLine(ctx, boardX(x1, BACK_Y), BACK_Y, boardX(x1, EDGE_Y), EDGE_Y, r, 0.7, 7);
+    ctx.strokeStyle = 'rgba(255,246,222,.5)'; ctx.lineWidth = 1.4;
+    wobLine(ctx, boardX(x1, BACK_Y) + 2.6, BACK_Y, boardX(x1, EDGE_Y) + 3, EDGE_Y, r, 0.7, 7);
+    x0 = x1;
+  }
+  // the back of the counter sits in the wall's shade
+  g = ctx.createLinearGradient(0, BACK_Y, 0, BACK_Y + 120);
+  g.addColorStop(0, 'rgba(120,96,96,.34)'); g.addColorStop(1, 'rgba(120,96,96,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, BACK_Y, W, 120);
+  ctx.restore();
+
+  // the lip and the front face
+  g = ctx.createLinearGradient(0, EDGE_Y, 0, EDGE_Y + LIP);
+  g.addColorStop(0, '#f3e2c2'); g.addColorStop(0.5, '#e2c8a0'); g.addColorStop(1, '#c7a67e');
+  ctx.fillStyle = g; ctx.fillRect(0, EDGE_Y, W, LIP);
+  g = ctx.createLinearGradient(0, EDGE_Y + LIP, 0, H);
+  g.addColorStop(0, '#b8946f'); g.addColorStop(0.2, '#c8a47d'); g.addColorStop(1, '#bd9873');
+  ctx.fillStyle = g; ctx.fillRect(0, EDGE_Y + LIP, W, H - EDGE_Y - LIP);
+  for (let x = 40 + r() * 40; x < W; x += 118 + r() * 30) {
+    ctx.strokeStyle = 'rgba(110,80,52,.5)'; ctx.lineWidth = 2.2; wobLine(ctx, x, EDGE_Y + LIP, x, H, r, 0.8, 5);
+    ctx.strokeStyle = 'rgba(255,240,214,.3)'; ctx.lineWidth = 1.4; wobLine(ctx, x + 3, EDGE_Y + LIP, x + 3, H, r, 0.8, 5);
+  }
+  ctx.strokeStyle = 'rgba(255,250,236,.8)'; ctx.lineWidth = 2; wobLine(ctx, 0, EDGE_Y + 1, W, EDGE_Y + 1, r, 0.5, 30);
+
+  // window light falling across wall and counter
+  ctx.save();
+  ctx.globalCompositeOperation = 'soft-light'; ctx.filter = 'blur(26px)';
+  ctx.fillStyle = 'rgba(255,244,214,.75)';
+  ctx.beginPath(); ctx.moveTo(60, -40); ctx.lineTo(520, -40); ctx.lineTo(1010, EDGE_Y + 10); ctx.lineTo(420, EDGE_Y + 10); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(620, -40); ctx.lineTo(760, -40); ctx.lineTo(1290, EDGE_Y + 10); ctx.lineTo(1120, EDGE_Y + 10); ctx.fill();
+  ctx.restore();
+}
+
+// things lying on the counter, seen through the bodies
+function drawProps(ctx, scene) {
+  const r = rngOf(scene.seed + 5);
+  // a gingham cloth under Scrub
+  ctx.save();
+  ctx.transform(1, 0, -0.32, 0.42, 300, 628); ctx.rotate(0.62);
+  ctx.shadowColor = 'rgba(110,84,70,.35)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 5;
+  ctx.fillStyle = '#f6f2e8'; ctx.fillRect(-230, -190, 460, 380);
+  ctx.shadowColor = 'transparent';
+  ctx.beginPath(); ctx.rect(-230, -190, 460, 380); ctx.clip();
+  ctx.fillStyle = 'rgba(132,196,188,.42)';
+  for (let x = -230; x < 230; x += 46) ctx.fillRect(x, -190, 23, 380);
+  for (let y = -190; y < 190; y += 46) ctx.fillRect(-230, y, 460, 23);
+  ctx.restore();
+
+  // an order slip under Kiln
+  ctx.save();
+  ctx.transform(1, 0, -0.3, 0.45, 716, 592); ctx.rotate(-0.25);
+  ctx.shadowColor = 'rgba(110,84,70,.3)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 3;
+  ctx.fillStyle = '#fbf6ea'; ctx.fillRect(-90, -70, 180, 140);
+  ctx.shadowColor = 'transparent';
+  ctx.strokeStyle = 'rgba(96,110,150,.55)'; ctx.lineWidth = 3;
+  for (let i = 0; i < 5; i++) wobLine(ctx, -70, -46 + i * 23, 30 + r() * 40, -46 + i * 23, r, 1.6, 6);
+  ctx.restore();
+
+  // coins by Tin (one under it)
+  for (const [x, y] of [[1128, 606], [1262, 668], [1222, 678]]) {
+    ctx.fillStyle = 'rgba(110,84,70,.3)'; blob(ctx, x + 3, y + 5, 21, 8.5);
+    ctx.fillStyle = '#cfae5c'; blob(ctx, x, y + 3, 20, 8);
+    ctx.fillStyle = '#ecd58e'; blob(ctx, x, y, 20, 8);
+    ctx.strokeStyle = 'rgba(160,124,60,.6)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(x, y, 14, 5.2, 0, 0, TAU); ctx.stroke();
+  }
+  // twine running under Tack
+  ctx.strokeStyle = '#b79568'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(1150, 664); ctx.bezierCurveTo(1280, 610, 1420, 690, 1590, 628); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,240,210,.6)'; ctx.lineWidth = 1.6; ctx.setLineDash([5, 6]);
+  ctx.beginPath(); ctx.moveTo(1150, 663); ctx.bezierCurveTo(1280, 609, 1420, 689, 1590, 627); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // a cup on its saucer, and a spoon that will stick out through Scrub's skin
+  const cx = 352, cy = 596;
+  ctx.fillStyle = 'rgba(110,84,70,.3)'; blob(ctx, cx + 8, cy + 8, 96, 26);
+  ctx.fillStyle = '#e4dccb'; blob(ctx, cx, cy + 4, 94, 25);
+  ctx.fillStyle = '#f8f3e8'; blob(ctx, cx, cy, 94, 25);
+  ctx.strokeStyle = 'rgba(214,150,146,.8)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(cx, cy, 82, 20.5, 0, 0, TAU); ctx.stroke();
+  // handle
+  ctx.strokeStyle = '#efe8da'; ctx.lineWidth = 11; ctx.beginPath(); ctx.ellipse(cx + 56, cy - 48, 24, 22, 0.2, -1.9, 1.7); ctx.stroke();
+  ctx.strokeStyle = 'rgba(160,140,118,.5)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(cx + 56, cy - 48, 30, 28, 0.2, -1.7, 1.5); ctx.stroke();
+  // body
+  const cup = new Path2D();
+  cup.moveTo(cx - 56, cy - 82); cup.bezierCurveTo(cx - 54, cy - 30, cx - 40, cy - 6, cx - 28, cy - 2);
+  cup.bezierCurveTo(cx - 10, cy + 5, cx + 10, cy + 5, cx + 28, cy - 2);
+  cup.bezierCurveTo(cx + 40, cy - 6, cx + 54, cy - 30, cx + 56, cy - 82); cup.closePath();
+  let g = ctx.createLinearGradient(cx - 56, 0, cx + 56, 0);
+  g.addColorStop(0, '#fdf9f0'); g.addColorStop(0.55, '#f6efe2'); g.addColorStop(1, '#d9cdbb');
+  ctx.fillStyle = g; ctx.fill(cup);
+  ctx.save(); ctx.clip(cup);
+  ctx.fillStyle = '#e6a39f'; ctx.fillRect(cx - 60, cy - 66, 120, 9);
+  ctx.fillStyle = '#9cc7bd'; for (let i = 0; i < 6; i++) blob(ctx, cx - 44 + i * 18, cy - 44, 3.2, 3.2);
+  ctx.restore();
+  ctx.fillStyle = '#fbf7ee'; blob(ctx, cx, cy - 82, 56, 15);
+  ctx.fillStyle = '#c99b6c'; blob(ctx, cx, cy - 79, 47, 11);
+  ctx.strokeStyle = 'rgba(150,128,104,.55)'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.ellipse(cx, cy - 82, 56, 15, 0, 0, TAU); ctx.stroke();
+  // spoon
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#8f96a6'; ctx.lineWidth = 8; ctx.beginPath(); ctx.moveTo(cx + 18, cy - 80); ctx.lineTo(548, 318); ctx.stroke();
+  ctx.strokeStyle = '#d3d8e2'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(cx + 18, cy - 81); ctx.lineTo(548, 317); ctx.stroke();
+  ctx.fillStyle = '#c4cad6'; blob(ctx, 552, 312, 13, 8, -0.95);
+  ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(cx + 30, cy - 98); ctx.lineTo(540, 325); ctx.stroke();
+}
+
+// ---------- what is inside each kind ----------
+function bubble(c, x, y, rad, a = 1) {
+  c.save(); c.globalAlpha = a;
+  const g = c.createRadialGradient(x - rad * 0.3, y - rad * 0.35, rad * 0.1, x, y, rad);
+  g.addColorStop(0, 'rgba(255,255,255,.5)'); g.addColorStop(0.55, 'rgba(255,255,255,.06)'); g.addColorStop(1, 'rgba(255,255,255,.4)');
+  c.fillStyle = g; c.beginPath(); c.arc(x, y, rad, 0, TAU); c.fill();
+  c.lineWidth = Math.max(1, rad * 0.11); c.strokeStyle = 'rgba(255,255,255,.85)'; c.stroke();
+  c.strokeStyle = 'rgba(80,128,184,.4)'; c.lineWidth = 1.2; c.beginPath(); c.arc(x, y, rad + 0.8, 0.2, 2.6); c.stroke();
+  if (rad > 3) { c.fillStyle = 'rgba(255,255,255,.95)'; blob(c, x - rad * 0.38, y - rad * 0.42, rad * 0.24, rad * 0.14, -0.6); }
+  c.restore();
+}
+
+const INSIDE = {
+  scrub(c, s, t) {
+    const r = rngOf(s.seed + 3);
+    const kx = s.x - 112, ky = s.y - 92;
+    // bubbles rising from the core in a loose stream, gathering as foam under the skin
+    for (let i = 0; i < 16; i++) {
+      const u = (i / 16 + t * 0.1) % 1;
+      const x = kx + 20 * Math.sin(u * 7 + i) + u * 50, y = ky - 14 - u * 80;
+      bubble(c, x, y, 2.5 + r() * 5 * (0.4 + u), 0.9);
+    }
+    for (let i = 0; i < 40; i++) {
+      const p = s.pts[6 + Math.floor(r() * 34)], inset = 12 + r() * r() * 60;
+      const dx = s.x - p[0], dy = (s.y - s.h * 0.3) - p[1], L = Math.hypot(dx, dy);
+      bubble(c, p[0] + dx / L * inset, p[1] + dy / L * inset, 4 + r() * 11 * (1 - inset / 90), 0.95);
+    }
+    for (let i = 0; i < 7; i++) bubble(c, 300 + i * 17 + r() * 6, 512 + r() * 8, 3 + r() * 4, 0.9);   // clinging to the cup's rim
+    // the core: a deep blue bead
+    c.fillStyle = 'rgba(60,86,150,.25)'; c.filter = 'blur(6px)'; blob(c, kx + 4, ky + 6, 26, 24); c.filter = 'none';
+    const g = c.createRadialGradient(kx - 7, ky - 8, 2, kx, ky, 23);
+    g.addColorStop(0, '#9fb6ee'); g.addColorStop(0.45, '#5f7ed0'); g.addColorStop(1, '#3d559f');
+    c.fillStyle = g; blob(c, kx, ky, 22, 21, 0.3);
+    c.strokeStyle = 'rgba(232,244,255,.75)'; c.lineWidth = 2.6; c.lineCap = 'round';
+    c.beginPath(); c.arc(kx + 1, ky + 2, 12, 3.4, 5.2); c.stroke();
+    c.beginPath(); c.arc(kx - 1, ky + 1, 6, 0.6, 2.4); c.stroke();
+    c.fillStyle = 'rgba(255,255,255,.9)'; blob(c, kx - 9, ky - 10, 4.5, 3, -0.6);
+  },
+  kiln(c, s, t) {
+    const r = rngOf(s.seed + 3);
+    const kx = s.x - 20, ky = s.y - 84;
+    // cinders drifting up from the ember
+    for (let i = 0; i < 14; i++) {
+      const u = (r() + t * 0.08) % 1;
+      const x = kx + (r() - 0.5) * 120 * (0.4 + u) + 10 * Math.sin(u * 9 + i), y = ky - 24 - u * 82;
+      c.fillStyle = `rgba(255,${200 - u * 90 | 0},${130 - u * 70 | 0},${0.85 * (1 - u)})`;
+      blob(c, x, y, 1.6 + r() * 2.6, 1.6 + r() * 2.6);
+    }
+    // the ember: a dark coal with bright cracks
+    const pts = [];
+    for (let i = 0; i < 9; i++) { const a = i / 9 * TAU, rr = 24 + r() * 10; pts.push([kx + Math.cos(a) * rr * 1.1, ky + Math.sin(a) * rr * 0.9]); }
+    c.fillStyle = 'rgba(255,214,120,1)'; c.filter = 'blur(10px)'; c.save(); c.translate(kx, ky); c.scale(1.35, 1.35); c.translate(-kx, -ky); c.beginPath(); smoothPath(c, pts); c.fill(); c.restore(); c.filter = 'none';
+    c.fillStyle = '#6f3238'; c.beginPath(); smoothPath(c, pts); c.fill();
+    c.save(); c.beginPath(); smoothPath(c, pts); c.clip();
+    c.fillStyle = '#5e2a31'; blob(c, kx + 8, ky + 12, 30, 18, 0.3);
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    for (const [col, lw] of [['#ff9440', 7], ['#fff0b0', 3]]) {
+      c.strokeStyle = col; c.lineWidth = lw;
+      c.beginPath(); c.moveTo(kx - 26, ky - 4); c.lineTo(kx - 8, ky + 3); c.lineTo(kx + 2, ky - 12); c.lineTo(kx + 20, ky - 6); c.lineTo(kx + 32, ky + 6); c.stroke();
+      c.beginPath(); c.moveTo(kx - 8, ky + 3); c.lineTo(kx - 2, ky + 20); c.lineTo(kx + 12, ky + 26); c.stroke();
+      c.beginPath(); c.moveTo(kx + 2, ky - 12); c.lineTo(kx - 4, ky - 30); c.stroke();
+    }
+    c.restore();
+  },
+  tin(c, s, t) {
+    // a swallowed hex nut, sunk to the bottom, and a small washer
+    const kx = s.x + 60, ky = s.y - 10;
+    c.fillStyle = 'rgba(50,56,84,.35)'; c.filter = 'blur(5px)'; blob(c, kx + 4, ky + 10, 36, 14); c.filter = 'none';
+    const hex = (dy, sc) => { c.beginPath(); for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + 0.3; const x = kx + Math.cos(a) * 31 * sc, y = ky + dy + Math.sin(a) * 15 * sc; i ? c.lineTo(x, y) : c.moveTo(x, y); } c.closePath(); };
+    c.lineJoin = 'round';
+    c.fillStyle = '#4c5375'; hex(9, 1); c.fill(); c.fillRect(kx - 30, ky, 60, 9);
+    c.fillStyle = '#7d86a8'; hex(0, 1); c.fill();
+    c.strokeStyle = '#dfe4f2'; c.lineWidth = 2; hex(0, 1); c.stroke();
+    c.fillStyle = '#353a58'; blob(c, kx, ky, 14, 6.6);
+    c.strokeStyle = 'rgba(230,236,250,.8)'; c.lineWidth = 1.5; c.beginPath(); c.ellipse(kx, ky, 14, 6.6, 0, 0.3, 2.6); c.stroke();
+    c.strokeStyle = '#6a7296'; c.lineWidth = 5; c.beginPath(); c.ellipse(s.x - 40, s.y + 8, 15, 6, 0.1, 0, TAU); c.stroke();
+    c.strokeStyle = 'rgba(235,240,252,.8)'; c.lineWidth = 1.4; c.beginPath(); c.ellipse(s.x - 40, s.y + 6, 16, 6.4, 0.1, 3.4, 5.6); c.stroke();
+  },
+  tack(c, s, t) {
+    const r = rngOf(s.seed + 3);
+    // a leaf, caught
+    c.save(); c.translate(s.x - 52, s.y - 56); c.rotate(-0.5 + Math.sin(t) * 0.05);
+    c.fillStyle = '#93a85a';
+    c.beginPath(); c.moveTo(-44, 0); c.bezierCurveTo(-18, -30, 22, -24, 46, 0); c.bezierCurveTo(22, 22, -18, 26, -44, 0); c.fill();
+    c.fillStyle = 'rgba(255,240,170,.28)';
+    c.beginPath(); c.moveTo(-44, 0); c.bezierCurveTo(-18, -30, 22, -24, 46, 0); c.lineTo(-44, 0); c.fill();
+    c.strokeStyle = '#6f8442'; c.lineWidth = 2; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(-56, 1); c.lineTo(44, 0); c.stroke();
+    c.lineWidth = 1.2;
+    for (let i = -2; i <= 3; i++) { c.beginPath(); c.moveTo(i * 12, 0); c.lineTo(i * 12 + 10, -11 + Math.abs(i) * 1.5); c.moveTo(i * 12, 0); c.lineTo(i * 12 + 10, 11 - Math.abs(i) * 1.5); c.stroke(); }
+    c.restore();
+    // the core: a winged seed
+    const kx = s.x + 44, ky = s.y - 96;
+    c.save(); c.translate(kx, ky); c.rotate(0.5);
+    c.fillStyle = 'rgba(120,70,20,.3)'; c.filter = 'blur(5px)'; blob(c, 4, 8, 24, 18); c.filter = 'none';
+    c.fillStyle = 'rgba(214,170,104,.85)';
+    c.beginPath(); c.moveTo(6, -8); c.bezierCurveTo(40, -34, 78, -22, 84, 0); c.bezierCurveTo(60, 14, 30, 10, 8, 10); c.fill();
+    c.strokeStyle = 'rgba(140,92,40,.6)'; c.lineWidth = 1.2;
+    for (let i = 0; i < 6; i++) { c.beginPath(); c.moveTo(12, 6); c.quadraticCurveTo(34 + i * 6, -4 - i * 3, 52 + i * 6, -18 + i * 5); c.stroke(); }
+    const g = c.createRadialGradient(-5, -6, 2, 0, 0, 20);
+    g.addColorStop(0, '#b0733a'); g.addColorStop(1, '#6e3f1e');
+    c.fillStyle = g; blob(c, 0, 0, 19, 15, 0.2);
+    c.fillStyle = 'rgba(255,226,170,.7)'; blob(c, -7, -6, 5, 2.6, -0.5);
+    c.restore();
+    // slow, stretched air bubbles
+    for (let i = 0; i < 6; i++) {
+      const x = s.x - 80 + r() * 170, y = s.y - 16 - r() * 100, rad = 2 + r() * 3.5;
+      c.fillStyle = 'rgba(255,248,214,.5)'; blob(c, x, y, rad * 0.8, rad * 1.5);
+      c.strokeStyle = 'rgba(150,92,30,.45)'; c.lineWidth = 1; c.beginPath(); c.ellipse(x, y, rad * 0.8, rad * 1.5, 0, 0.4, 2.6); c.stroke();
+    }
+  },
+};
+
+// the wet lights, per kind (drawn white, screened on)
+const LIGHTS = {
+  scrub(c, s) {
+    c.fillStyle = 'rgba(255,255,255,.5)'; c.filter = 'blur(12px)'; blob(c, s.x - 96, s.y - 150, 60, 22, -0.5); c.filter = 'none';
+    c.fillStyle = 'rgba(255,255,255,.9)';
+    for (const b of s.extras.beads) blob(c, b[0] - b[2] * 0.3, b[1] - b[3] * 0.3, b[2] * 0.3, b[3] * 0.25, -0.3);
+    c.beginPath(); c.moveTo(s.x - 158, s.y - 112); c.bezierCurveTo(s.x - 150, s.y - 142, s.x - 124, s.y - 164, s.x - 96, s.y - 172);
+    c.bezierCurveTo(s.x - 118, s.y - 156, s.x - 140, s.y - 136, s.x - 147, s.y - 112); c.fill();
+    blob(c, s.x - 164, s.y - 92, 5, 7, 0.3);
+    // soap-film colours
+    c.filter = 'blur(9px)'; c.lineWidth = 12; c.lineCap = 'round';
+    c.strokeStyle = 'rgba(255,170,210,.38)'; c.beginPath(); c.ellipse(s.x + 8, s.y - 40, 172, 150, 0, 4.9, 5.8); c.stroke();
+    c.strokeStyle = 'rgba(170,255,214,.34)'; c.beginPath(); c.ellipse(s.x + 8, s.y - 40, 154, 132, 0, 5.0, 5.8); c.stroke();
+    c.filter = 'none';
+  },
+  kiln(c, s) {
+    // waxy: one broad soft light, nothing sharp
+    c.fillStyle = 'rgba(255,250,240,.55)'; c.filter = 'blur(16px)'; blob(c, s.x - 70, s.y - 152, 66, 24, -0.5); c.filter = 'none';
+    c.fillStyle = 'rgba(255,255,255,.85)'; c.filter = 'blur(1.2px)'; blob(c, s.x - 100, s.y - 150, 22, 7, -0.62); blob(c, s.x - 128, s.y - 126, 4, 6, 0.5); c.filter = 'none';
+  },
+  tin(c, s) {
+    // metal: long hard streaks that follow the dome
+    c.lineCap = 'round';
+    c.fillStyle = 'rgba(255,255,255,.75)'; c.filter = 'blur(11px)'; blob(c, s.x - 30, s.y - 86, 96, 16, -0.08); c.filter = 'none';
+    c.strokeStyle = 'rgba(255,255,255,.92)'; c.lineWidth = 6; c.filter = 'blur(0.8px)';
+    c.beginPath(); c.ellipse(s.x - 4, s.y + 20, 124, 116, 0, 4.05, 4.42); c.stroke();
+    c.lineWidth = 3.5; c.beginPath(); c.ellipse(s.x - 4, s.y + 20, 124, 116, 0, 4.52, 4.64); c.stroke(); c.filter = 'none';
+    c.fillStyle = 'rgba(255,255,255,.95)';
+    for (const b of s.extras.beads) blob(c, b[0] - b[2] * 0.3, b[1] - b[3] * 0.35, b[2] * 0.32, b[3] * 0.25, -0.4);
+  },
+  tack(c, s) {
+    // resin: a long gloss down the side, repeated on each drip
+    c.fillStyle = 'rgba(255,255,255,.45)'; c.filter = 'blur(10px)'; blob(c, s.x - 70, s.y - 120, 30, 46, 0.6); c.filter = 'none';
+    c.fillStyle = 'rgba(255,255,255,.88)';
+    c.beginPath(); c.moveTo(s.x - 118, s.y - 84); c.bezierCurveTo(s.x - 108, s.y - 122, s.x - 84, s.y - 152, s.x - 54, s.y - 168);
+    c.bezierCurveTo(s.x - 80, s.y - 146, s.x - 100, s.y - 118, s.x - 108, s.y - 84); c.fill();
+    blob(c, s.x - 122, s.y - 64, 4, 8, 0.1);
+    c.strokeStyle = 'rgba(255,255,255,.8)'; c.lineCap = 'round';
+    for (const d of s.drips) {
+      c.lineWidth = d.wd * 0.14;
+      c.beginPath(); c.moveTo(d.x - d.wd * 0.16, EDGE_Y + 6); c.lineTo(d.x - d.wd * 0.16, EDGE_Y - 14 + d.len * 0.8); c.stroke();
+      c.fillStyle = 'rgba(255,255,255,.85)'; blob(c, d.x - d.wd * 0.24, EDGE_Y - 14 + d.len - d.wd * 0.1, d.wd * 0.13, d.wd * 0.2, 0.2);
+    }
+    // pour folds near the foot
+    c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 3; c.filter = 'blur(1.5px)';
+    c.beginPath(); c.ellipse(s.x + 12, s.y - 34, 140, 48, 0, 0.45, 2.3); c.stroke();
+    c.beginPath(); c.ellipse(s.x + 10, s.y - 52, 118, 42, 0, 0.6, 1.9); c.stroke();
+    c.filter = 'none';
+  },
+};
+
+// ---------- one slime ----------
+function drawSlime(ctx, canvas, s, K, t) {
+  const { mask, snap, tint, tmp } = K;
+  s.pts = bodyPoints(s, t);
+  s.extras = extras(s);
+  masked(mask, null, (c) => fillMask(c, s));
+  const col = s.col;
+
+  // --- on the floor first: warmth, a tinted shadow thrown toward us, a caustic, the dark where it touches
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, BACK_Y, W, EDGE_Y + 3 - BACK_Y); ctx.clip();
+  if (s.kind === 'kiln') {
+    ctx.save(); ctx.globalCompositeOperation = 'soft-light';
+    ctx.translate(s.x, s.y + 10); ctx.scale(1, 0.42);
+    const g = ctx.createRadialGradient(0, 0, 20, 0, 0, 330);
+    g.addColorStop(0, 'rgba(255,170,90,.95)'); g.addColorStop(1, 'rgba(255,170,90,0)');
+    ctx.fillStyle = g; ctx.fillRect(-340, -340, 680, 680); ctx.restore();
+  }
+  masked(tmp, mask, (c) => { c.fillStyle = col.shadow; c.fillRect(0, 0, W, H); });
+  const shx = -0.62, sy = -0.3, off = s.d * 0.7;
+  ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = s.kind === 'tin' ? 0.6 : 0.46; ctx.filter = 'blur(11px)';
+  ctx.setTransform(1, 0, shx, sy, -shx * s.y, s.y - sy * s.y + off);
+  ctx.drawImage(tmp, 0, 0); ctx.restore();
+  // contact
+  ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.filter = 'blur(7px)';
+  ctx.fillStyle = col.shadow; ctx.globalAlpha = s.kind === 'tin' ? 0.75 : 0.45;
+  blob(ctx, s.x + 6, s.y + s.d * 0.5, s.w * 0.47, s.d * 0.9); ctx.restore();
+  // caustic: the light that came through, gathered inside the shadow
+  if (s.kind !== 'tin') {
+    ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.filter = 'blur(9px)';
+    ctx.fillStyle = col.light; ctx.globalAlpha = 0.95;
+    blob(ctx, s.x + s.h * 0.34, s.y + s.d + s.h * 0.1, s.w * 0.2, s.h * 0.055, -0.12);
+    ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = col.glow; ctx.globalAlpha = 0.55;
+    blob(ctx, s.x + s.h * 0.3, s.y + s.d + s.h * 0.09, s.w * 0.09, s.h * 0.03, -0.12);
+    ctx.globalAlpha = 0.5; ctx.fillStyle = col.light;
+    blob(ctx, s.x + s.h * 0.16, s.y + s.d * 0.5, s.w * 0.3, s.d * 0.5, -0.1);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // --- see-through: what is behind, redrawn a little bigger inside the body
+  K.snapCtx.globalCompositeOperation = 'copy'; K.snapCtx.drawImage(canvas, 0, 0);
+  masked(tmp, mask, (c) => {
+    c.filter = `blur(${s.frost}px)`;
+    if (s.haze) {            // heat: the picture shivers in strips
+      for (let y = s.y - s.h - 30; y < s.y + s.d + 10; y += 3) {
+        const up = Math.max(0, (s.y - y) / s.h);
+        const dx = s.haze * Math.sin(y / 15 + t * 3 + s.seed) * (0.3 + up);
+        const srcY = s.y + (y - s.y) / s.mag - s.shift;
+        c.drawImage(snap, 0, srcY, W, 3, s.x - s.x * s.mag + dx, y, W * s.mag, 3.6);
+      }
+    } else {
+      c.translate(s.x, s.y); c.scale(s.mag, s.mag); c.translate(-s.x, -s.y + s.shift);
+      c.drawImage(snap, 0, 0);
+    }
+  });
+  put(ctx, tmp);
+
+  // --- the jelly: stain what is behind, then a thin milk of its own
+  masked(tint, mask, (c) => {
+    const g = c.createLinearGradient(0, s.y - s.h, 0, s.y + s.d + 130);
+    g.addColorStop(0, col.light); g.addColorStop(0.55, col.mid); g.addColorStop(1, col.mid);
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+  });
+  put(ctx, tint, 'multiply', s.tintA);
+  put(ctx, tint, 'source-over', s.milk);
+
+  // Tin mirrors the room instead of letting much through
+  if (s.kind === 'tin') {
+    masked(tmp, mask, (c) => {
+      c.filter = 'blur(9px)'; c.lineCap = 'round';
+      c.strokeStyle = 'rgba(255,255,255,.55)'; c.lineWidth = 6; c.filter = 'blur(4px)';
+      c.beginPath(); c.moveTo(s.x - 120, s.y - 30); c.bezierCurveTo(s.x - 40, s.y - 64, s.x + 30, s.y - 10, s.x + 130, s.y - 40); c.stroke();
+      c.beginPath(); c.moveTo(s.x - 60, s.y + 4); c.bezierCurveTo(s.x, s.y - 26, s.x + 70, s.y + 16, s.x + 150, s.y - 12); c.stroke();
+      c.filter = 'blur(9px)';
+      c.strokeStyle = 'rgba(70,78,116,.6)'; c.lineWidth = 20;
+      c.beginPath(); c.ellipse(s.x + 6, s.y + 4, 176, 66, 0, 3.4, 6.05); c.stroke();          // the dark horizon band
+      c.strokeStyle = 'rgba(252,238,214,.75)'; c.lineWidth = 14;
+      c.beginPath(); c.ellipse(s.x, s.y + 4, 166, 34, 0, 0.3, 2.9); c.stroke();           // the counter, mirrored
+      const g = c.createRadialGradient(s.x - 130, s.y - 50, 5, s.x - 130, s.y - 50, 110);
+      g.addColorStop(0, 'rgba(250,150,130,.75)'); g.addColorStop(1, 'rgba(250,150,130,0)');
+      c.fillStyle = g; c.fillRect(0, 0, W, H);                                            // Kiln's glow, mirrored
+    });
+    put(ctx, tmp);
+  }
+
+  // --- light gathered in the belly, on the side away from the window
+  masked(tmp, mask, (c) => {
+    const gx = s.x + s.w * 0.14, gy = s.y - s.h * 0.24;
+    const g = c.createRadialGradient(gx, gy, 4, gx, gy, s.w * 0.5);
+    g.addColorStop(0, col.glow); g.addColorStop(1, 'rgba(255,255,255,0)');
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+  });
+  put(ctx, tmp, 'soft-light', s.kind === 'tin' ? 0.3 : 0.7);
+
+  // --- the far edge of where it rests, seen through the body
+  masked(tmp, mask, (c) => {
+    c.strokeStyle = col.deep; c.lineWidth = 3; c.filter = 'blur(1.6px)'; c.lineCap = 'round';
+    c.beginPath(); c.ellipse(s.x, s.y + s.d * 0.1, s.w * 0.44, s.d * 0.8, 0, Math.PI * 1.08, Math.PI * 1.92); c.stroke();
+  });
+  put(ctx, tmp, 'multiply', s.kind === 'tack' ? 0.3 : 0.42);
+
+  // --- colour pools at the rim, thickest low down
+  innerRim(tmp, mask, col.deep, s.rimBlur, -3, -s.pool, 1, s.extras.beads);
+  put(ctx, tmp, 'multiply', s.rimA);
+
+  // --- what it holds
+  masked(tmp, mask, (c) => { c.filter = 'blur(0.5px)'; INSIDE[s.kind](c, s, t); });
+  put(ctx, tmp, 'source-over', 0.96);
+  put(ctx, tint, 'source-over', 0.12);              // a veil, so the contents sit inside
+  if (s.kind === 'kiln') {                           // the ember lights the whole body from within
+    masked(tmp, mask, (c) => {
+      const gx = s.x - 20, gy = s.y - 84;
+      const g = c.createRadialGradient(gx, gy, 6, gx, gy, 120);
+      g.addColorStop(0, 'rgba(255,230,150,1)'); g.addColorStop(0.3, 'rgba(255,180,104,.6)'); g.addColorStop(1, 'rgba(255,150,110,0)');
+      c.fillStyle = g; c.fillRect(0, 0, W, H);
+    });
+    put(ctx, tmp, 'screen', 0.55);
+  }
+
+  // --- a soft coloured edge instead of an ink line
+  innerRim(tmp, mask, col.deep, 2.4, 0, 0, 2);
+  put(ctx, tmp, 'multiply', 0.75);
+
+  // --- wet lights
+  masked(tmp, mask, (c) => LIGHTS[s.kind](c, s));
+  put(ctx, tmp, 'screen', 0.92);
+  innerRim(tmp, mask, '#ffffff', 2.5, 6, 7);
+  { const c = tmp.getContext('2d'); c.save(); c.globalCompositeOperation = 'destination-in';
+    const gx = s.x - s.w * 0.3, gy = s.y - s.h * 0.85;
+    const g = c.createRadialGradient(gx, gy, s.w * 0.1, gx, gy, s.w * 0.75);
+    g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g; c.fillRect(0, 0, W, H); c.restore(); }
+  put(ctx, tmp, 'screen', 0.8);
+
+  // skin bubbles get their own rings
+  for (const b of s.extras.skinBubbles) bubble(ctx, b[0], b[1], b[2] - 1.5, 0.9);
+}
+
+// things in the air around the slimes
+function drawAir(ctx, scene, t) {
+  const r = rngOf(scene.seed + 9);
+  // loose soap bubbles over Scrub
+  for (const [x, y, rad] of [[452, 300, 13], [498, 258, 7], [418, 262, 5], [236, 330, 9], [520, 372, 4.5]]) {
+    ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = 'rgba(150,196,226,.2)'; blob(ctx, x, y, rad, rad); ctx.restore();
+    bubble(ctx, x, y + Math.sin(t + x) * 2, rad, 0.95);
+  }
+  // heat over Kiln
+  ctx.save(); ctx.strokeStyle = 'rgba(255,250,240,.5)'; ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.filter = 'blur(2.5px)';
+  for (const x of [716, 772, 822]) {
+    ctx.beginPath(); ctx.moveTo(x, 322);
+    for (let y = 322; y > 236; y -= 6) ctx.lineTo(x + Math.sin(y / 13 + x + t * 3) * (6 + (322 - y) * 0.06), y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawPaper(ctx, scene) {
+  // a little grain so it sits like paint on paper, not like a render
+  const r = rngOf(scene.seed + 77);
+  const n = document.createElement('canvas'); n.width = n.height = 256;
+  const nc = n.getContext('2d'), im = nc.createImageData(256, 256);
+  for (let i = 0; i < im.data.length; i += 4) { const v = 90 + r() * 165 | 0; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+  nc.putImageData(im, 0, 0);
+  ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = 0.16;
+  ctx.fillStyle = ctx.createPattern(n, 'repeat'); ctx.fillRect(0, 0, W, H); ctx.restore();
+  // labels
+  ctx.save(); ctx.font = 'italic 26px Georgia, serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(92,64,44,.75)';
+  for (const [name, x] of [['Scrub', 335], ['Kiln', 772], ['Tin', 1046], ['Tack', 1500]]) ctx.fillText(name, x, 796);
+  ctx.restore();
+}
+
+function render(canvas, scene, t = 0) {
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
+  const snap = mk();
+  const K = { mask: mk(), snap, snapCtx: snap.getContext('2d'), tint: mk(), tmp: mk() };
+  drawShop(ctx, scene);
+  drawProps(ctx, scene);
+  // back to front; Tin before Kiln so Kiln's squeezed lip can ride over Tin's shoulder
+  const order = ['scrub', 'tin', 'kiln', 'tack'];
+  for (const k of order) drawSlime(ctx, canvas, scene.slimes.find((s) => s.kind === k), K, t);
+  drawAir(ctx, scene, t);
+  drawPaper(ctx, scene);
+}
+
+const q = new URLSearchParams(location.search);
+render(document.getElementById('c'), SCENE, parseFloat(q.get('t') || '0'));
+window.__done = true;
+</script>
+</body>
+</html>

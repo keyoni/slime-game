@@ -1,0 +1,532 @@
+<!doctype html>
+<!--
+  Slime look exploration: raw SVG + filters, no library.
+
+  The idea: every slime is a handful of circles and ellipses (the "source").
+  Filters turn the source into a body:
+    goo      blur + alpha threshold: parts flow into one shape, necks and drips form
+    wobble   turbulence + displacement: a slightly uneven, hand-cut edge
+    tint     the gooed colour at part opacity + a rim that thickens toward the edge
+    light    specular lighting on the blurred alpha (wet highlight that follows the
+             form) + a diffuse light from the far side (the glow light makes when
+             it leaves jelly)
+  Translucency is real: a copy of the room, magnified and bent by a displacement
+  map, is masked to the body, then the things inside, then the tint on top.
+  Each kind gets its own goo numbers so the material behaves differently.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Slimes: raw SVG + filters</title>
+<style>
+  html, body { margin: 0; background: #efe6d6; }
+  svg { display: block; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script>
+const W = 1600, H = 900;
+
+// ---- small helpers -------------------------------------------------------
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const f1 = (n) => Math.round(n * 10) / 10;
+const C = (x, y, r, fill) => `<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(r)}"${fill ? ` fill="${fill}"` : ''}/>`;
+const E = (x, y, rx, ry, fill) => `<ellipse cx="${f1(x)}" cy="${f1(y)}" rx="${f1(rx)}" ry="${f1(ry)}"${fill ? ` fill="${fill}"` : ''}/>`;
+const rgb01 = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+const REGION = `filterUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}" color-interpolation-filters="sRGB"`;
+
+// A chain of small circles along a quadratic curve: a string of goo.
+function strand(p0, pc, p1, r0, rMid, step = 4) {
+  let s = '';
+  const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) * 1.2;
+  const n = Math.ceil(len / step);
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, u = 1 - t;
+    const x = u * u * p0[0] + 2 * u * t * pc[0] + t * t * p1[0];
+    const y = u * u * p0[1] + 2 * u * t * pc[1] + t * t * p1[1];
+    const r = rMid + (r0 - rMid) * Math.pow(Math.abs(2 * t - 1), 2.2);
+    s += C(x, y, r);
+  }
+  return s;
+}
+
+// ---- the slime filters ---------------------------------------------------
+// p: blur, k, c   the goo (threshold sits at c / k of the blurred alpha)
+//    wob, wobF    edge wobble
+//    H            blur for the height map (how far the form rolls in from the edge)
+//    op           body opacity; rim / rimOp: the denser edge; line: thin contour
+//    spec         { scale, exp, k, c, el }: wet highlight
+//    glow         { color, scale, k, c }: light leaving the far side
+function slimeFilters(id, p) {
+  const goo = `
+    <feGaussianBlur in="SourceGraphic" stdDeviation="${p.blur}" result="b"/>
+    <feColorMatrix in="b" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 ${p.k} ${-p.c}" result="goo"/>
+    <feTurbulence type="fractalNoise" baseFrequency="${p.wobF}" numOctaves="2" seed="${p.seed}" result="n"/>
+    <feDisplacementMap in="goo" in2="n" scale="${p.wob}" xChannelSelector="R" yChannelSelector="G" result="shape"/>`;
+  const g = rgb01(p.glow.color);
+  const s = p.spec;
+  return `
+  <filter id="${id}-shape" ${REGION}>${goo}
+    <feColorMatrix in="shape" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 1 0"/>
+  </filter>
+  <filter id="${id}-shadow" ${REGION}>${goo}
+    <feOffset in="shape" dx="${p.shadow.dx}" dy="${p.shadow.dy}" result="o"/>
+    <feGaussianBlur in="o" stdDeviation="${p.shadow.blur}" result="ob"/>
+    <feFlood flood-color="${p.shadow.color}" flood-opacity="${p.shadow.op}" result="sc"/>
+    <feComposite in="sc" in2="ob" operator="in"/>
+  </filter>
+  <filter id="${id}-mul" ${REGION}>${goo}
+    <feFlood flood-color="${p.mul}" flood-opacity="${p.mulOp}" result="mc"/>
+    <feComposite in="mc" in2="shape" operator="in"/>
+  </filter>
+  <filter id="${id}-tint" ${REGION}>${goo}
+    <feGaussianBlur in="shape" stdDeviation="${p.H}" result="h"/>
+    <feComponentTransfer in="h" result="inv"><feFuncA type="table" tableValues="1 1 1 ${p.rimMid} 0"/></feComponentTransfer>
+    <feFlood flood-color="${p.rim}" flood-opacity="${p.rimOp}" result="rc"/>
+    <feComposite in="rc" in2="inv" operator="in" result="r1"/>
+    <feComposite in="r1" in2="shape" operator="in" result="rim"/>
+    <feComponentTransfer in="shape" result="base"><feFuncA type="linear" slope="${p.op}"/></feComponentTransfer>
+    <feMorphology in="shape" operator="erode" radius="${p.lineW}" result="er"/>
+    <feComposite in="shape" in2="er" operator="out" result="ring"/>
+    <feFlood flood-color="${p.line}" flood-opacity="${p.lineOp}" result="lc"/>
+    <feComposite in="lc" in2="ring" operator="in" result="outline"/>
+    <feGaussianBlur in="shape" stdDeviation="${s.H || p.H}" result="h2"/>
+    <feSpecularLighting in="h2" surfaceScale="${s.scale}" specularConstant="1" specularExponent="${s.exp}" lighting-color="#ffffff" result="sp">
+      <feDistantLight azimuth="232" elevation="${s.el}"/>
+    </feSpecularLighting>
+    <feColorMatrix in="sp" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 ${s.k} ${-s.c}" result="sp2"/>
+    <feGaussianBlur in="sp2" stdDeviation="${s.soft}" result="sp3"/>
+    <feComposite in="sp3" in2="shape" operator="in" result="spec"/>
+    <feGaussianBlur in="sp2" stdDeviation="${s.bloomR || 16}" result="bl"/>
+    <feComponentTransfer in="bl" result="bl2"><feFuncA type="linear" slope="${s.bloom || 0}"/></feComponentTransfer>
+    <feComposite in="bl2" in2="shape" operator="in" result="bloom"/>
+    <feMerge><feMergeNode in="base"/><feMergeNode in="rim"/><feMergeNode in="bloom"/><feMergeNode in="outline"/><feMergeNode in="spec"/></feMerge>
+  </filter>
+  <filter id="${id}-glow" ${REGION}>${goo}
+    <feGaussianBlur in="shape" stdDeviation="${p.glow.H || p.H}" result="h"/>
+    <feDiffuseLighting in="h" surfaceScale="${p.glow.scale}" diffuseConstant="1" lighting-color="#ffffff" result="df">
+      <feDistantLight azimuth="48" elevation="24"/>
+    </feDiffuseLighting>
+    <feColorMatrix in="df" type="matrix" values="0 0 0 0 ${g[0]}  0 0 0 0 ${g[1]}  0 0 0 0 ${g[2]}  ${p.glow.k} 0 0 0 ${-p.glow.c}" result="gl"/>
+    <feGaussianBlur in="gl" stdDeviation="3" result="gl2"/>
+    <feComposite in="gl2" in2="shape" operator="in"/>
+  </filter>
+  <mask id="${id}-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}">
+    <use href="#${id}-src" filter="url(#${id}-shape)"/>
+  </mask>`;
+}
+
+// One body, back to front: shadow, the room seen through it (bent), the things
+// inside, a multiply stain, the tint + rim + highlight, the far-side glow.
+function slimeBody(id, o) {
+  const [cx, cy] = o.center;
+  const z = o.lens || 1.07;
+  return `
+  ${o.shadow === false ? '' : `<use href="#${id}-src" filter="url(#${id}-shadow)" style="mix-blend-mode:multiply"/>`}
+  ${o.caustic || ''}
+  <g mask="url(#${id}-mask)">
+    ${o.refract === false ? '' : `<g transform="translate(${cx} ${cy}) scale(${z}) translate(${-cx} ${-cy})"><use href="#room" filter="url(#${o.bend || 'bend'})"/></g>`}
+    ${o.inside || ''}
+  </g>
+  <use href="#${id}-src" filter="url(#${id}-mul)" style="mix-blend-mode:multiply"/>
+  <use href="#${id}-src" filter="url(#${id}-tint)"/>
+  <use href="#${id}-src" filter="url(#${id}-glow)" style="mix-blend-mode:screen"/>
+  ${o.after ? `<g mask="url(#${id}-mask)">${o.after}</g>` : ''}`;
+}
+
+// A core: the small solid thing + a faint ring of clearer jelly round it.
+const halo = (x, y, r, color) => `
+  <circle cx="${x}" cy="${y}" r="${r}" fill="${color}" opacity=".28" filter="url(#soft6)"/>
+  <circle cx="${x}" cy="${y}" r="${r * 0.86}" fill="none" stroke="#ffffff" stroke-opacity=".35" stroke-width="1.5"/>`;
+
+// A bubble: a ring with a bright nick.
+const bubble = (x, y, r, col = '#ffffff', op = 0.85) => `
+  <circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(r)}" fill="#ffffff" fill-opacity=".14" stroke="${col}" stroke-opacity="${op}" stroke-width="${f1(Math.max(1, r * 0.13))}"/>
+  <path d="M ${f1(x - r * 0.55)} ${f1(y - r * 0.2)} A ${f1(r * 0.6)} ${f1(r * 0.6)} 0 0 1 ${f1(x - r * 0.1)} ${f1(y - r * 0.58)}" fill="none" stroke="#ffffff" stroke-width="${f1(Math.max(1, r * 0.2))}" stroke-linecap="round" opacity=".95"/>`;
+
+// ---- the room ------------------------------------------------------------
+function room() {
+  const R = rng(11);
+  const VP = [800, -1500], yB = 300, yF = 730;
+  const xAt = (xf, y) => xf + (VP[0] - xf) * ((yF - y) / (yF - VP[1]));
+  let s = '';
+  // wall
+  s += `<rect width="${W}" height="${yB}" fill="url(#g-wall)"/>`;
+  s += `<rect y="218" width="${W}" height="82" fill="#e3d3bb"/><rect y="214" width="${W}" height="6" fill="#d3bfa3"/>`;
+  for (let x = 40; x < W; x += 118) s += `<line x1="${x}" y1="222" x2="${x}" y2="300" stroke="#cfbb9e" stroke-width="2"/>`;
+  // back things, kept quiet and a little out of focus
+  let back = '';
+  back += `<rect x="1010" y="150" width="540" height="13" rx="3" fill="#c7a47c"/><rect x="1010" y="163" width="540" height="5" fill="#a98660" opacity=".5"/>`;
+  const jars = [[1050, 62, 88, '#b9cfc4'], [1128, 46, 104, '#e6c9a8'], [1194, 70, 80, '#c9c1dd'], [1290, 54, 96, '#e9d9a6'], [1370, 76, 74, '#dba9a0'], [1452, 58, 92, '#b7c9d9']];
+  for (const [x, w, h, c] of jars) {
+    back += `<rect x="${x}" y="${150 - h}" width="${w}" height="${h}" rx="${w * 0.28}" fill="${c}"/>`;
+    back += `<rect x="${x + w * 0.2}" y="${150 - h - 9}" width="${w * 0.6}" height="13" rx="4" fill="#b99672"/>`;
+    back += `<rect x="${x + w * 0.16}" y="${150 - h + 12}" width="${w * 0.14}" height="${h * 0.5}" rx="4" fill="#ffffff" opacity=".35"/>`;
+  }
+  back += `<rect x="90" y="96" width="440" height="12" rx="4" fill="#c7a47c"/>`;
+  for (const x of [140, 250, 360, 470]) back += `<circle cx="${x}" cy="102" r="8" fill="#a98660"/>`;
+  back += `<path d="M 122 104 L 160 104 L 172 232 Q 150 244 128 228 Z" fill="#b9cfc4"/><path d="M 128 190 L 170 194" stroke="#f4eee2" stroke-width="7"/>`;
+  back += `<path d="M 244 104 L 256 104 L 258 170 L 242 170 Z" fill="#b99672"/><ellipse cx="250" cy="196" rx="30" ry="38" fill="#e6c9a8"/><path d="M 228 200 l -4 34 M 240 208 l -2 36 M 252 210 l 0 38 M 264 208 l 3 35 M 274 200 l 5 32" stroke="#d4b48c" stroke-width="5" stroke-linecap="round"/>`;
+  back += `<circle cx="360" cy="150" r="38" fill="none" stroke="#b7c9d9" stroke-width="12"/><rect x="354" y="104" width="12" height="16" fill="#a98660"/>`;
+  back += `<path d="M 462 104 L 478 104 L 486 200 Q 470 212 454 200 Z" fill="#dba9a0"/>`;
+  s += `<g filter="url(#soft2)" opacity=".8">${back}</g>`;
+  // counter top: boards running to the viewer
+  const tones = ['#e6c9a0', '#dfc097', '#e9cfa9', '#dcbb90'];
+  let boards = '', grain = '';
+  for (let i = -1; i < 12; i++) {
+    const x0 = -170 + i * 158, x1 = x0 + 158;
+    boards += `<polygon points="${f1(xAt(x0, yB))},${yB} ${f1(xAt(x1, yB))},${yB} ${x1},${yF} ${x0},${yF}" fill="${tones[(i + 8) % 4]}"/>`;
+    for (let k = 0; k < 6; k++) {
+      const f = 0.1 + 0.8 * R();
+      let d = '';
+      const ph = R() * 6, amp = 1 + R() * 3, y0 = yB + R() * 200, y1 = y0 + 120 + R() * 300;
+      for (let y = y0; y <= Math.min(y1, yF); y += 26) d += `${d ? 'L' : 'M'} ${f1(xAt(x0 + f * 158, y) + Math.sin(y * 0.03 + ph) * amp)} ${f1(y)} `;
+      grain += `<path d="${d}" fill="none" stroke="#b68d5f" stroke-opacity="${f1(0.18 + R() * 0.2)}" stroke-width="${f1(1 + R() * 1.2)}" stroke-linecap="round"/>`;
+    }
+    const ye = yB + 60 + R() * 330;
+    grain += `<line x1="${f1(xAt(x0, ye))}" y1="${f1(ye)}" x2="${f1(xAt(x1, ye))}" y2="${f1(ye)}" stroke="#b08458" stroke-opacity=".7" stroke-width="2.4"/>`;
+    if (R() < 0.6) {
+      const kx = xAt(x0 + 40 + R() * 80, 500), ky = yB + 40 + R() * 360;
+      grain += `<ellipse cx="${f1(kx)}" cy="${f1(ky)}" rx="9" ry="6" fill="#b88e60" opacity=".7"/><ellipse cx="${f1(kx)}" cy="${f1(ky)}" rx="17" ry="11" fill="none" stroke="#b88e60" stroke-opacity=".4" stroke-width="1.6"/>`;
+    }
+    grain += `<line x1="${f1(xAt(x0, yB))}" y1="${yB}" x2="${x0}" y2="${yF}" stroke="#a97c50" stroke-opacity=".85" stroke-width="3"/>`;
+  }
+  s += boards + grain;
+  s += `<rect y="${yB}" width="${W}" height="26" fill="url(#g-backshade)"/>`;
+  // window light across the counter
+  s += `<g filter="url(#soft12)" style="mix-blend-mode:screen" opacity=".34"><polygon points="150,300 400,300 250,730 -60,730" fill="#fff3cf"/><polygon points="440,300 690,300 600,730 290,730" fill="#fff3cf"/></g>`;
+  // front lip and face
+  s += `<rect y="${yF}" width="${W}" height="24" fill="#edd5ae"/><rect y="${yF}" width="${W}" height="3" fill="#f7e7c8"/>`;
+  s += `<rect y="${yF + 24}" width="${W}" height="${H - yF - 24}" fill="#b48b63"/>`;
+  for (let x = 70; x < W; x += 136) s += `<line x1="${x}" y1="${yF + 24}" x2="${x}" y2="${H}" stroke="#946c48" stroke-width="3" opacity=".8"/>`;
+  for (let k = 0; k < 40; k++) { const x = R() * W, y = yF + 40 + R() * 100; s += `<line x1="${f1(x)}" y1="${f1(y)}" x2="${f1(x + (R() - 0.5) * 3)}" y2="${f1(y + 20 + R() * 50)}" stroke="#946c48" stroke-opacity=".35" stroke-width="1.5"/>`; }
+  s += `<rect y="${yF + 24}" width="${W}" height="30" fill="url(#g-lipshade)"/>`;
+  return s;
+}
+
+// Things standing on the counter that slimes sit on or beside (part of the
+// room, so they are bent too when seen through a body).
+function props() {
+  let s = '';
+  // gingham cloth
+  s += `<g transform="rotate(-7 500 628)"><rect x="372" y="548" width="250" height="168" rx="5" fill="#f6efe2"/><rect x="372" y="548" width="250" height="168" rx="5" fill="url(#gingham)"/><rect x="372" y="548" width="250" height="168" rx="5" fill="none" stroke="#c9b9a0" stroke-width="2"/></g>`;
+  // plate + teacup (Scrub is wrapped round them)
+  s += `<ellipse cx="333" cy="598" rx="136" ry="33" fill="#b89668" opacity=".45" filter="url(#soft6)"/>`;
+  s += `<ellipse cx="325" cy="588" rx="134" ry="34" fill="#fbf6ee" stroke="#cbbda8" stroke-width="2.5"/>`;
+  s += `<ellipse cx="325" cy="586" rx="94" ry="22" fill="#f1e9dc" stroke="#d9cdbd" stroke-width="2"/>`;
+  s += `<path d="M 378 528 q 40 2 34 30 q -6 22 -44 16" fill="none" stroke="#cbbda8" stroke-width="15" stroke-linecap="round"/>`;
+  s += `<path d="M 378 528 q 40 2 34 30 q -6 22 -44 16" fill="none" stroke="#fffaf2" stroke-width="10" stroke-linecap="round"/>`;
+  s += `<path d="M 272 514 Q 274 578 300 586 L 350 586 Q 376 578 378 514 Z" fill="#fffaf2" stroke="#cbbda8" stroke-width="2.5"/>`;
+  s += `<path d="M 274 538 Q 325 556 376 538 L 375 552 Q 325 570 275 552 Z" fill="#efb3ac"/>`;
+  s += `<ellipse cx="325" cy="514" rx="53" ry="14" fill="#f4ecdf" stroke="#cbbda8" stroke-width="2.5"/>`;
+  s += `<ellipse cx="325" cy="517" rx="43" ry="9.5" fill="#d7a878"/>`;
+  // sap pot + dipper (Tack came out of it)
+  s += `<ellipse cx="652" cy="402" rx="56" ry="15" fill="#a98660" opacity=".45" filter="url(#soft6)"/>`;
+  s += `<path d="M 596 330 Q 586 388 612 404 L 686 404 Q 712 388 702 330 Z" fill="#d9c7b2" stroke="#b39f88" stroke-width="2.5"/>`;
+  s += `<path d="M 598 352 Q 649 368 700 352 L 701 364 Q 649 380 597 364 Z" fill="#a9bfae"/>`;
+  s += `<ellipse cx="649" cy="330" rx="53" ry="14" fill="#c9b7a2" stroke="#b39f88" stroke-width="2.5"/>`;
+  s += `<ellipse cx="649" cy="332" rx="44" ry="10" fill="#e3a23a"/>`;
+  s += `<line x1="664" y1="328" x2="712" y2="246" stroke="#b99672" stroke-width="9" stroke-linecap="round"/>`;
+  return s;
+}
+
+// ---- the four -----------------------------------------------------------
+function scrub() {
+  const id = 'scrub';
+  const src = [
+    E(328, 498, 172, 128), E(330, 572, 202, 58), E(452, 546, 78, 62), C(534, 594, 27),
+  ].join('');
+  // froth: many small circles, their own tighter goo, piled on the crown and sliding off the back
+  const R = rng(5);
+  let foam = '', rings = '';
+  const pile = (cx, cy, sx, sy, n, r0, r1) => {
+    for (let i = 0; i < n; i++) {
+      const a = R() * Math.PI * 2, d = Math.sqrt(R());
+      const x = cx + Math.cos(a) * d * sx, y = cy + Math.sin(a) * d * sy, r = r0 + R() * (r1 - r0);
+      foam += C(x, y, r);
+      if (R() < 0.75) rings += `<circle cx="${f1(x)}" cy="${f1(y)}" r="${f1(r * 0.82)}" fill="none" stroke="#8fbfdc" stroke-opacity="${f1(0.14 + R() * 0.22)}" stroke-width="1.3"/><circle cx="${f1(x - r * 0.3)}" cy="${f1(y - r * 0.32)}" r="${f1(r * 0.2)}" fill="#ffffff"/>`;
+    }
+  };
+  pile(360, 380, 96, 26, 40, 9, 24);
+  pile(462, 432, 34, 30, 14, 7, 17);
+  pile(498, 492, 20, 34, 9, 5, 12);
+  pile(262, 396, 40, 16, 9, 6, 13);
+  pile(168, 650, 28, 8, 9, 5, 11);
+  pile(566, 654, 18, 6, 5, 4, 9);
+  const inside = `
+    ${halo(236, 468, 36, '#ffffff')}
+    <g transform="rotate(-18 236 468)">
+      <rect x="213" y="455" width="46" height="27" rx="11" fill="#a9a4dc"/>
+      <rect x="213" y="455" width="46" height="19" rx="9.5" fill="#c3bfee"/>
+      <ellipse cx="236" cy="465" rx="9" ry="4" fill="none" stroke="#9590cf" stroke-width="2"/>
+      <rect x="219" y="458" width="16" height="4" rx="2" fill="#ffffff" opacity=".8"/>
+    </g>
+    ${bubble(206, 520, 7)}${bubble(262, 432, 5)}${bubble(420, 470, 9)}${bubble(442, 512, 5)}${bubble(398, 436, 4)}${bubble(178, 560, 5)}${bubble(470, 580, 6)}${bubble(300, 450, 3.5)}`;
+  return {
+    defs: `<g id="${id}-src" fill="url(#g-scrub)">${src}</g><g id="${id}-foam" fill="#fbfeff">${foam}</g>` + slimeFilters(id, {
+      blur: 9, k: 22, c: 9, wob: 7, wobF: 0.008, seed: 3, H: 34,
+      op: 0.44, rim: '#5fa9d2', rimOp: 0.62, rimMid: 0.3, line: '#4d93bd', lineW: 1.3, lineOp: 0.55,
+      mul: '#cfeaf6', mulOp: 0.75,
+      spec: { scale: 34, exp: 20, k: 2.8, c: 1.3, el: 52, soft: 2.2, bloom: 0.7, bloomR: 20 },
+      glow: { color: '#f2fbff', scale: 30, k: 2.8, c: 1.3 },
+      shadow: { dx: 16, dy: 12, blur: 13, color: '#5b8fae', op: 0.4 },
+    }),
+    draw: `<ellipse cx="338" cy="618" rx="236" ry="40" fill="#e4f3fa" opacity=".42"/>
+      <path d="M 120 632 Q 330 676 560 630" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity=".55"/>` + slimeBody(id, {
+      center: [330, 540], lens: 1.08, after: `<g opacity=".88">${inside}</g>`,
+      caustic: `<ellipse cx="455" cy="640" rx="70" ry="13" fill="#eaf8ff" opacity=".55" filter="url(#soft6)" style="mix-blend-mode:screen"/>`,
+    }) + `
+    <use href="#${id}-foam" filter="url(#foam)"/>${rings}
+    ${bubble(452, 348, 15, '#9cc8e2', 0.9)}${bubble(486, 306, 8, '#9cc8e2', 0.9)}${bubble(410, 322, 5, '#9cc8e2', 0.9)}${bubble(300, 356, 9, '#9cc8e2', 0.9)}${bubble(520, 372, 6, '#9cc8e2', 0.9)}${bubble(536, 440, 4, '#9cc8e2', 0.9)}
+    <path d="M 196 478 Q 204 432 250 412" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round" opacity=".7" filter="url(#soft2)"/>
+    <ellipse cx="190" cy="500" rx="4.5" ry="7" fill="#ffffff" opacity=".8"/>`,
+  };
+}
+
+function tack() {
+  const id = 'tack';
+  let src = [
+    E(765, 648, 126, 86), E(770, 700, 158, 45), C(748, 588, 52), C(738, 556, 27), C(733, 540, 13),
+    E(762, 737, 116, 19), C(726, 757, 9),
+  ].join('');
+  // drips over the edge: thin necks, fat ends
+  const drip = (x, y0, y1, r, rb) => { let s = ''; for (let y = y0; y <= y1; y += 4) s += C(x + Math.sin(y * 0.05) * 1.2, y, r); return s + C(x, y1 + rb * 0.7, rb); };
+  src += drip(690, 742, 792, 5.2, 14) + drip(774, 748, 818, 6, 17) + drip(842, 742, 764, 4.6, 10.5);
+  // strings back to the pot, with beads
+  src += strand([656, 326], [664, 520], [731, 544], 7.5, 3.4);
+  src += strand([636, 330], [600, 566], [706, 588], 7, 3.2);
+  src += C(650, 326, 17) + C(630, 334, 11) + C(671, 452, 7.5) + C(634, 470, 6.5) + C(690, 520, 5.5) + C(625, 532, 8.5);
+  // a blob that let go, and its thread
+  src += strand([868, 668], [905, 690], [938, 676], 5, 3.1) + C(945, 674, 12) + E(948, 682, 20, 9);
+  const inside = `
+    ${halo(800, 664, 34, '#fff3c9')}
+    <g transform="rotate(28 800 664)">
+      <path d="M 800 640 C 818 648 820 678 800 690 C 780 678 782 648 800 640 Z" fill="#7a4a26"/>
+      <path d="M 800 644 C 811 652 812 674 800 685" fill="none" stroke="#b07a45" stroke-width="3" stroke-linecap="round"/>
+      <path d="M 800 640 C 796 628 800 620 806 614" fill="none" stroke="#7a4a26" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <g transform="rotate(-38 716 660)">
+      <path d="M 690 660 C 704 638 734 640 748 660 C 734 680 704 682 690 660 Z" fill="#9aae62"/>
+      <path d="M 686 660 L 744 660 M 704 660 l 8 -10 M 718 660 l 8 -11 M 706 660 l 8 10 M 720 660 l 8 11" fill="none" stroke="#6f8744" stroke-width="2.2" stroke-linecap="round"/>
+    </g>
+    ${bubble(842, 628, 4, '#fff6d8')}${bubble(760, 612, 3, '#fff6d8')}${bubble(700, 706, 3.5, '#fff6d8')}
+    <circle cx="820" cy="712" r="2.5" fill="#8a5a2c"/><circle cx="852" cy="690" r="2" fill="#8a5a2c"/><circle cx="744" cy="704" r="1.8" fill="#8a5a2c"/>`;
+  return {
+    defs: `<g id="${id}-src" fill="url(#g-tack)">${src}</g>` + slimeFilters(id, {
+      blur: 5, k: 18, c: 5.6, wob: 6, wobF: 0.014, seed: 8, H: 20,
+      op: 0.6, rim: '#c8791f', rimOp: 0.6, rimMid: 0.34, line: '#a8641a', lineW: 1.2, lineOp: 0.6,
+      mul: '#ffd98a', mulOp: 0.9,
+      spec: { scale: 30, exp: 34, k: 3, c: 1.3, el: 54, soft: 1.4, bloom: 0.55, bloomR: 14 },
+      glow: { color: '#ffe680', scale: 26, k: 3, c: 1.3 },
+      shadow: { dx: 12, dy: 9, blur: 9, color: '#a96a2a', op: 0.42 },
+    }),
+    draw: slimeBody(id, {
+      center: [765, 660], lens: 1.06, inside,
+      caustic: `<ellipse cx="870" cy="716" rx="52" ry="9" fill="#ffe9a0" opacity=".7" filter="url(#soft6)" style="mix-blend-mode:screen"/>`,
+    }) + `
+    <path d="M 668 668 Q 676 622 712 598" fill="none" stroke="#fffbe8" stroke-width="7" stroke-linecap="round" opacity=".75" filter="url(#soft2)"/>
+    <ellipse cx="664" cy="688" rx="3.5" ry="5.5" fill="#fffbe8" opacity=".85"/>
+    <ellipse cx="769" cy="834" rx="3" ry="5" fill="#fffbe8" opacity=".85"/><ellipse cx="686" cy="800" rx="2.5" ry="4" fill="#fffbe8" opacity=".85"/>`,
+  };
+}
+
+function tin() {
+  const id = 'tin';
+  // one fat bead, two beads caught mid-merge (thin necks), loose beads that will not spread
+  const beads = [[962, 560, 30], [1010, 593, 19]];
+  const loose = [[922, 598, 13], [968, 614, 8], [900, 566, 7], [1042, 620, 6.5], [1066, 612, 4], [938, 630, 4.5], [884, 592, 3.5]];
+  const src = [E(1090, 512, 118, 66), E(1084, 490, 90, 54)].concat(beads.concat(loose).map(([x, y, r]) => C(x, y, r))).join('');
+  let hex = '', hexB = '';
+  for (let i = 0; i < 6; i++) {
+    const a = (i * 60 + 12) * Math.PI / 180;
+    hex += `${f1(1112 + Math.cos(a) * 27)},${f1(526 + Math.sin(a) * 15)} `;
+    hexB += `${f1(1112 + Math.cos(a) * 27)},${f1(537 + Math.sin(a) * 15)} `;
+  }
+  const nut = `
+    <polygon points="${hexB}" fill="#59636f"/><polygon points="${hex}" fill="#8c98a6" stroke="#59636f" stroke-width="2" stroke-linejoin="round"/>
+    <ellipse cx="1112" cy="526" rx="11" ry="6" fill="#4a535e"/><ellipse cx="1112" cy="528" rx="8" ry="3.6" fill="#6f7a87"/>
+    <path d="M 1092 518 L 1106 512" stroke="#eef2f5" stroke-width="3" stroke-linecap="round"/>`;
+  // quicksilver mirrors the room: a dark horizon, a window, the warm counter and its coral neighbour
+  let after = `
+    <path d="M 968 512 Q 1090 476 1212 506 L 1212 522 Q 1090 494 968 530 Z" fill="#5f6d7c" opacity=".42" filter="url(#soft6)"/>
+    <path d="M 985 566 Q 1090 596 1205 552 L 1205 574 Q 1090 612 985 586 Z" fill="#eda98f" opacity=".55" filter="url(#soft6)"/>
+    <g opacity=".7">${nut}</g>
+    <path d="M 1004 470 Q 1054 446 1112 449 L 1118 466 Q 1058 462 1012 484 Z" fill="#ffffff" opacity=".95" filter="url(#soft2)"/>
+    <path d="M 1126 450 Q 1150 454 1164 463 L 1160 476 Q 1146 468 1128 466 Z" fill="#ffffff" opacity=".85" filter="url(#soft2)"/>
+    <path d="M 992 562 Q 1090 590 1196 552" fill="none" stroke="#fff6e6" stroke-width="4" stroke-linecap="round" opacity=".7" filter="url(#soft2)"/>`;
+  for (const [x, y, r] of beads.concat(loose)) {
+    after += `<ellipse cx="${f1(x - r * 0.3)}" cy="${f1(y - r * 0.38)}" rx="${f1(r * 0.36)}" ry="${f1(r * 0.22)}" fill="#ffffff" opacity=".95" transform="rotate(-25 ${f1(x - r * 0.3)} ${f1(y - r * 0.38)})"/>`;
+    if (r > 10) after += `<path d="M ${f1(x - r * 0.7)} ${f1(y + r * 0.35)} Q ${f1(x)} ${f1(y + r * 0.9)} ${f1(x + r * 0.7)} ${f1(y + r * 0.3)}" fill="none" stroke="#f3c9b0" stroke-width="${f1(r * 0.16)}" stroke-linecap="round" opacity=".8"/>`;
+  }
+  return {
+    defs: `<g id="${id}-src" fill="url(#g-tin)">${src}</g>` + slimeFilters(id, {
+      blur: 4, k: 30, c: 16, wob: 2, wobF: 0.012, seed: 4, H: 18,
+      op: 0.8, rim: '#5f6c7b', rimOp: 0.8, rimMid: 0.4, line: '#434e5b', lineW: 1.5, lineOp: 0.85,
+      mul: '#c9d2da', mulOp: 0.95,
+      spec: { scale: 24, exp: 50, k: 4, c: 1.5, el: 56, soft: 0.8, H: 12, bloom: 0.25, bloomR: 8 },
+      glow: { color: '#fff4e2', scale: 14, k: 2.6, c: 1.3, H: 10 },
+      shadow: { dx: 10, dy: 10, blur: 6, color: '#56493f', op: 0.62 },
+    }),
+    draw: slimeBody(id, { center: [1090, 515], lens: 1.12, after }),
+  };
+}
+
+function kiln() {
+  // three pours on one another: a thin pool, then each one up a little denser; it sags to the right
+  const layers = [
+    { id: 'kiln0', src: [E(1356, 618, 210, 62), E(1446, 664, 78, 27), C(1518, 662, 22), E(1222, 604, 64, 46), C(1266, 678, 20), C(1238, 690, 9)].join(''), op: 0.24 },
+    { id: 'kiln1', src: [E(1352, 574, 158, 70), E(1216, 536, 58, 62), E(1474, 610, 52, 34)].join(''), op: 0.2 },
+    { id: 'kiln2', src: [E(1344, 518, 104, 68), E(1392, 548, 74, 50)].join(''), op: 0.2 },
+  ];
+  let defs = '', draw = '';
+  const ember = `<ellipse cx="1346" cy="556" rx="205" ry="128" fill="url(#g-ember)" style="mix-blend-mode:screen"/>`;
+  const core = `
+    <g transform="translate(8 6) rotate(-10 1338 548)">
+      <path d="M 1310 550 C 1308 534 1322 524 1336 527 C 1350 520 1366 532 1365 546 C 1372 560 1356 572 1342 568 C 1328 574 1312 566 1310 550 Z" fill="#d9583f"/>
+      <path d="M 1317 549 C 1316 538 1326 531 1337 534 C 1348 529 1359 537 1358 547 C 1362 557 1352 565 1342 562 C 1330 566 1318 560 1317 549 Z" fill="url(#g-coal)"/>
+      <path d="M 1322 556 q 5 5 12 4 M 1350 538 q 5 3 5 9 M 1326 538 q 3 -3 8 -2" fill="none" stroke="#d9583f" stroke-width="3" stroke-linecap="round" opacity=".75"/>
+      <ellipse cx="1334" cy="543" rx="7" ry="4.5" fill="#fffbe6" opacity=".9"/>
+    </g>
+    <circle cx="1346" cy="552" r="26" fill="#fff6c9" opacity=".6" filter="url(#soft6)" style="mix-blend-mode:screen"/>
+    <circle cx="1384" cy="510" r="2.8" fill="#fff0b8"/><circle cx="1314" cy="498" r="2.2" fill="#fff0b8"/><circle cx="1360" cy="474" r="1.8" fill="#fff0b8"/><circle cx="1404" cy="546" r="2" fill="#fff0b8"/><circle cx="1296" cy="532" r="1.6" fill="#fff0b8"/>`;
+  layers.forEach((L, i) => {
+    defs += `<g id="${L.id}-src" fill="url(#g-kiln)">${L.src}</g>` + slimeFilters(L.id, {
+      blur: 13, k: 16, c: 7, wob: 13, wobF: 0.007, seed: 21 + i, H: 30 - i * 4,
+      op: L.op, rim: '#e26a4c', rimOp: i ? 0.26 : 0.42, rimMid: 0.3, line: '#cf5d47', lineW: 1.1, lineOp: i ? 0.1 : 0.45,
+      mul: '#ffdcc8', mulOp: i ? 0.3 : 0.7,
+      spec: { scale: 22, exp: 9, k: 1.9, c: 1.15, el: 50, soft: 5, bloom: 0.45, bloomR: 22 },
+      glow: { color: '#ffdba6', scale: 22, k: 2.6, c: 1.3 },
+      shadow: { dx: 14, dy: 10, blur: 14, color: '#b55d42', op: 0.4 },
+    });
+    draw += slimeBody(L.id, {
+      center: [1350, 585], lens: 1.05, bend: 'bendHot', shadow: i === 0, refract: i === 0,
+      caustic: i === 0 ? `<ellipse cx="1356" cy="624" rx="300" ry="112" fill="url(#g-warm)" style="mix-blend-mode:screen"/>` : '',
+    });
+  });
+  defs += `<mask id="kilnAll-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}">${layers.map((L) => `<use href="#${L.id}-src" filter="url(#${L.id}-shape)"/>`).join('')}</mask>`;
+  draw += `<g mask="url(#kilnAll-mask)">${ember}${core}</g>`;
+  draw += `
+    <path d="M 1266 508 Q 1286 474 1326 462" fill="none" stroke="#fff3ea" stroke-width="8" stroke-linecap="round" opacity=".6" filter="url(#soft2)"/>
+    <path d="M 1346 432 q -14 -20 2 -38 q 14 -18 0 -38" fill="none" stroke="#fff6ee" stroke-width="6" stroke-linecap="round" opacity=".5" filter="url(#soft6)"/>
+    <path d="M 1386 444 q 12 -16 -2 -30 q -10 -12 2 -26" fill="none" stroke="#fff6ee" stroke-width="5" stroke-linecap="round" opacity=".4" filter="url(#soft6)"/>`;
+  defs += `<g id="kiln3-src" fill="url(#g-kiln)">${E(1206, 550, 25, 40) + C(1224, 588, 27)}</g>` + slimeFilters('kiln3', {
+    blur: 9, k: 16, c: 7, wob: 8, wobF: 0.009, seed: 30, H: 14,
+    op: 0.24, rim: '#e26a4c', rimOp: 0.3, rimMid: 0.3, line: '#cf5d47', lineW: 1.1, lineOp: 0.3,
+    mul: '#ffe2d2', mulOp: 0.4,
+    spec: { scale: 20, exp: 9, k: 1.9, c: 1.15, el: 50, soft: 3, bloom: 0.5, bloomR: 10 },
+    glow: { color: '#ffdba6', scale: 18, k: 2.6, c: 1.3 },
+    shadow: { dx: 0, dy: 0, blur: 1, color: '#b55d42', op: 0 },
+  });
+  const front = slimeBody('kiln3', { center: [1220, 590], shadow: false, refract: false });
+  return { defs, draw, front };
+}
+
+function pup() {
+  const id = 'pup';
+  const src = [E(862, 420, 76, 25), C(794, 423, 19), C(930, 423, 19), E(862, 407, 50, 20), C(757, 408, 6), C(969, 405, 5), C(742, 390, 3.2)].join('');
+  const after = `
+    <g transform="rotate(-6 866 414)"><rect x="846" y="405" width="40" height="16" rx="8" fill="#a9a4dc"/><rect x="846" y="405" width="40" height="11" rx="5.5" fill="#c3bfee"/></g>
+    ${bubble(820, 421, 4)}${bubble(908, 416, 3.2)}`;
+  return {
+    defs: `<g id="${id}-src" fill="#d3ecf7">${src}</g>` + slimeFilters(id, {
+      blur: 6, k: 22, c: 9, wob: 4, wobF: 0.012, seed: 6, H: 15,
+      op: 0.46, rim: '#5fa9d2', rimOp: 0.62, rimMid: 0.3, line: '#4d93bd', lineW: 1.2, lineOp: 0.55,
+      mul: '#cfeaf6', mulOp: 0.75,
+      spec: { scale: 22, exp: 20, k: 2.8, c: 1.3, el: 52, soft: 1.2, bloom: 0.6, bloomR: 8 },
+      glow: { color: '#f2fbff', scale: 18, k: 2.8, c: 1.3 },
+      shadow: { dx: 5, dy: 6, blur: 6, color: '#5b8fae', op: 0.45 },
+    }),
+    draw: slimeBody(id, { center: [862, 418], lens: 1.08, after }) + `
+    <path d="M 820 364 Q 862 342 904 364" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity=".7"/>
+    <path d="M 838 343 Q 862 330 886 343" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" opacity=".5"/>
+    <path d="M 772 392 l -10 -10 M 954 390 l 10 -10" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" opacity=".6"/>`,
+  };
+}
+
+// ---- put it together -----------------------------------------------------
+const S = scrub(), T = tack(), N = tin(), K = kiln(), P = pup();
+const label = (x, y, name, note) => `<text x="${x}" y="${y}" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="25" fill="#f8ecd6" opacity=".9">${name}<tspan font-size="17" opacity=".75" dx="10">${note}</tspan></text>`;
+
+document.getElementById('stage').innerHTML = `
+<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+<defs>
+  <linearGradient id="g-wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4ecde"/><stop offset="1" stop-color="#ecdfca"/></linearGradient>
+  <linearGradient id="g-backshade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8a6642" stop-opacity=".45"/><stop offset="1" stop-color="#8a6642" stop-opacity="0"/></linearGradient>
+  <linearGradient id="g-lipshade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6f4e30" stop-opacity=".5"/><stop offset="1" stop-color="#6f4e30" stop-opacity="0"/></linearGradient>
+  <linearGradient id="g-scrub" gradientUnits="userSpaceOnUse" x1="0" y1="385" x2="0" y2="630"><stop offset="0" stop-color="#eaf8fd"/><stop offset=".55" stop-color="#c3e5f4"/><stop offset="1" stop-color="#9fd0ea"/></linearGradient>
+  <linearGradient id="g-tack" gradientUnits="userSpaceOnUse" x1="0" y1="330" x2="0" y2="850"><stop offset="0" stop-color="#f6c765"/><stop offset=".45" stop-color="#fbdc88"/><stop offset=".75" stop-color="#f3b450"/><stop offset="1" stop-color="#e8962f"/></linearGradient>
+  <linearGradient id="g-tin" gradientUnits="userSpaceOnUse" x1="0" y1="446" x2="0" y2="612"><stop offset="0" stop-color="#eef2f5"/><stop offset=".3" stop-color="#dde4ea"/><stop offset=".47" stop-color="#8794a2"/><stop offset=".55" stop-color="#b3bdc7"/><stop offset=".8" stop-color="#eef2f5"/><stop offset="1" stop-color="#93a0ad"/></linearGradient>
+  <linearGradient id="g-kiln" gradientUnits="userSpaceOnUse" x1="0" y1="440" x2="0" y2="690"><stop offset="0" stop-color="#ffdcc6"/><stop offset=".6" stop-color="#f9ae90"/><stop offset="1" stop-color="#f08c6e"/></linearGradient>
+  <radialGradient id="g-ember" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#fff0b0"/><stop offset=".25" stop-color="#ffbb60" stop-opacity=".9"/><stop offset=".62" stop-color="#ff8a4a" stop-opacity=".38"/><stop offset="1" stop-color="#ff6a3a" stop-opacity="0"/></radialGradient>
+  <radialGradient id="g-warm" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffb070" stop-opacity=".55"/><stop offset="1" stop-color="#ffb070" stop-opacity="0"/></radialGradient>
+  <radialGradient id="g-coal" cx=".45" cy=".45" r=".6"><stop offset="0" stop-color="#fff7cf"/><stop offset=".5" stop-color="#ffc45a"/><stop offset="1" stop-color="#f0703c"/></radialGradient>
+  <radialGradient id="g-vig" cx=".5" cy=".5" r=".75"><stop offset=".6" stop-color="#6b4a30" stop-opacity="0"/><stop offset="1" stop-color="#6b4a30" stop-opacity=".3"/></radialGradient>
+  <pattern id="gingham" width="30" height="30" patternUnits="userSpaceOnUse"><rect width="15" height="30" fill="#9cbf9f" opacity=".45"/><rect width="30" height="15" fill="#9cbf9f" opacity=".45"/></pattern>
+  <filter id="soft2"><feGaussianBlur stdDeviation="1.6"/></filter>
+  <filter id="soft6" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+  <filter id="soft12" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="12"/></filter>
+  <!-- what you see through a body: bent a little, and softened -->
+  <filter id="bend" ${REGION}>
+    <feTurbulence type="fractalNoise" baseFrequency="0.009" numOctaves="2" seed="7" result="n"/>
+    <feDisplacementMap in="SourceGraphic" in2="n" scale="34" xChannelSelector="R" yChannelSelector="G" result="d"/>
+    <feGaussianBlur in="d" stdDeviation="0.9"/>
+  </filter>
+  <filter id="bendHot" ${REGION}>
+    <feTurbulence type="fractalNoise" baseFrequency="0.014 0.03" numOctaves="2" seed="2" result="n"/>
+    <feDisplacementMap in="SourceGraphic" in2="n" scale="46" xChannelSelector="R" yChannelSelector="G" result="d"/>
+    <feGaussianBlur in="d" stdDeviation="1.1"/>
+  </filter>
+  <!-- froth: a tight goo of many small circles, shaded at its edge -->
+  <filter id="foam" ${REGION}>
+    <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="b"/>
+    <feColorMatrix in="b" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 20 -8" result="shape"/>
+    <feGaussianBlur in="shape" stdDeviation="3.5" result="h"/>
+    <feComponentTransfer in="h" result="inv"><feFuncA type="table" tableValues="1 1 1 .25 0"/></feComponentTransfer>
+    <feFlood flood-color="#a9d2e8" flood-opacity=".5" result="rc"/>
+    <feComposite in="rc" in2="inv" operator="in" result="r1"/>
+    <feComposite in="r1" in2="shape" operator="in" result="rim"/>
+    <feComponentTransfer in="shape" result="base"><feFuncA type="linear" slope=".96"/></feComponentTransfer>
+    <feMerge><feMergeNode in="base"/><feMergeNode in="rim"/></feMerge>
+  </filter>
+  <!-- paper: fine tooth + slow blotches -->
+  <filter id="grain" ${REGION}>
+    <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" seed="9"/>
+    <feColorMatrix type="matrix" values=".5 .3 0 0 .52  .5 .3 0 0 .5  .5 .3 0 0 .46  0 0 0 0 1"/>
+  </filter>
+  <filter id="blotch" ${REGION}>
+    <feTurbulence type="fractalNoise" baseFrequency="0.005 0.008" numOctaves="3" seed="14"/>
+    <feColorMatrix type="matrix" values=".5 .5 0 0 .05  .5 .5 0 0 .04  .5 .5 0 0 .02  0 0 0 0 1"/>
+  </filter>
+  ${S.defs}${T.defs}${N.defs}${K.defs}${P.defs}
+</defs>
+
+<g id="room">${room()}${props()}</g>
+
+${P.draw}
+${K.draw}
+${N.draw}
+${K.front}
+${S.draw}
+${T.draw}
+
+${label(330, 884, 'Scrub', 'soapy, frothing')}
+${label(590, 884, 'Tack', 'sap, stringy')}
+${label(1075, 884, 'Tin', 'quicksilver, beading')}
+${label(1350, 884, 'Kiln', 'ember, slumping')}
+
+<rect width="${W}" height="${H}" filter="url(#blotch)" style="mix-blend-mode:soft-light" opacity=".22"/>
+<rect width="${W}" height="${H}" filter="url(#grain)" style="mix-blend-mode:multiply" opacity=".4"/>
+<rect width="${W}" height="${H}" fill="url(#g-vig)" style="mix-blend-mode:multiply"/>
+</svg>`;
+</script>
+</body>
+</html>

@@ -15,8 +15,8 @@ new kind of slime solves a real problem and a business grows out of that.
 - Slimes do not fight for now. The adventurer fights alone.
 - About a dozen slimes by the end of level 3, each known by name.
 - Scope: the first three levels only.
-- The slimes are drawn in the bold cel look (heavy black line, one hard shadow).
-- Still open: whether slimes have faces (see "Without faces").
+- Slimes have no faces: a see-through body with a core inside.
+- Still open: which of the soft looks to build on (see "Soft, see-through slimes").
 
 ## The idea in one paragraph
 
@@ -67,12 +67,29 @@ of the library's looks (`art/slime-styles.model.js`). None is chosen yet.
 
 ### Without faces
 
-The bold cel look is chosen. A try at slimes with no eyes or mouth: wet
+An earlier try in bold cel, at slimes with no eyes or mouth: wet
 shine, drips and a puddle; an optional core (one solid thing inside that
 drifts toward what the slime attends to); and moods read from the body alone
 (`art/slime-faceless.model.js`).
 
 ![Faceless slimes: bare, with a core, acting](slime-faceless.png)
+
+### Soft, see-through slimes (six explorations)
+
+The bold cel tries read as basic and not slimy. Six explorers then drew the
+same scene (four kinds on a shop counter, one wrapped round a cup) aiming for
+soft, squishy, see-through and gentle in colour: three with the Toon Lab,
+three without. Frames are in `docs/explore/`, sources in `art/explore/`.
+
+![Six explorations](explore/sheet.jpg)
+
+What it showed: the library had no way to paint a see-through body (a part's
+`alpha` only fades it), so all three library explorers wrote the same missing
+tool, a jelly painter that redraws what is behind a body inside its outline,
+bent and tinted. With that one tool the library frames (A, C) hold up next to
+the hand-written ones. C, where each kind's shape comes from how its material
+behaves (Scrub froths, Tack strings and clings, Tin beads up, Kiln slumps in
+folds), tells the kinds apart best.
 
 ### Diet lines
 
@@ -193,6 +210,6 @@ Level 1 only, in this order:
 
 ## Open questions
 
-1. Faces, a core, or nothing (see "Without faces")? Does the town share the bold cel look?
+1. Which soft look to build on (see "Soft, see-through slimes"), and what the town around them looks like.
 2. Is the adventurer a set character or one the player dresses and names?
 3. Slime names: the working names above are placeholders.

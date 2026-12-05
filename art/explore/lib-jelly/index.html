@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>lib-jelly: slimes as translucent jelly (Toon Lab + a jelly pass)</title>
+<style>body { margin: 0; background: #2a2622; } canvas { display: block; }</style>
+<canvas id="c" width="1600" height="900"></canvas>
+<script type="module">
+  import { draw } from './scene.js';
+  draw(document.getElementById('c')).then(() => { window.__done = true; }, (e) => { window.__error = String(e && e.stack || e); });
+</script>
