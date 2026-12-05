@@ -89,3 +89,5 @@ export const slimes = [
 
 // a slice of the list, for drawing the lineup in rows: render ... row --each '[[0,6],[6,11]]' --sheet --cols 1
 export const row = (from, to) => slimes.slice(from, to);
+// some of the kinds by name, in the order asked: render ... pick --args '["Scrub","Tack","Kiln"]'
+export const pick = (...names) => names.map((n) => slimes.find((s) => s.name === n));

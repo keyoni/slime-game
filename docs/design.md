@@ -6,6 +6,17 @@ the heart of the game from fighting to finding out what slimes are good for.
 Inspiration: slime-tamer stories like *By the Grace of the Gods*, where every
 new kind of slime solves a real problem and a business grows out of that.
 
+## Decided so far
+
+- Point-and-click rooms and a town map, 2D, drawn with the Toon Lab.
+- An odd-jobs shop staffed by slimes; a new slime roster (below).
+- The player is an adventurer who takes guild quests and earns better gear.
+- A day cycle, not real-time timers.
+- Slimes do not fight for now. The adventurer fights alone.
+- About a dozen slimes by the end of level 3, each known by name.
+- Scope: the first three levels only.
+- Still open: the look of the slimes (see "Looks tried").
+
 ## The idea in one paragraph
 
 You are a rookie adventurer who is better with slimes than with a sword. You
@@ -25,29 +36,37 @@ quests and foraging  ->  new feed  ->  new slime kinds  ->  new shop services
 ## A day
 
 1. **Morning**: place slimes at the shop's stations and open the door.
-2. **Day**: go out on the town map for one outing (a quest or a foraging
-   trip), with up to two slimes. The shop runs without you.
+2. **Day**: go out on the town map for one outing (a quest, a foraging
+   trip or a call-out job). The shop runs without you.
 3. **Evening**: read the day's takings, feed, research, combine.
 
-The choice that makes it a game: **a slime at a station cannot come on the
-quest.** Your best Balm slime either heals you in the quarry or tends the
-florist's plants. Hybrids and a growing staff are how you stop having to
-choose.
-
-Proposed in place of the current real-time timers. Open question 1.
+The choice that makes it a game: **a slime can only be in one place.** With
+about a dozen slimes, each one is at a station, out on a call-out job with
+you, or resting in the yard. Hybrids and a growing staff are how you stop
+having to choose.
 
 ## Slimes
 
 Every slime starts as a **Dew** slime. Feeding it the same kind of thing a
 few times turns it into that line. Slimes level by working (shop jobs and
-quests), and a well-fed, high-level slime **splits** in two, which is how the
+call-outs), and a well-fed, high-level slime **splits** in two, which is how the
 staff grows.
 
 A first sketch of the kinds (`art/slimes.model.js`, drawn with the Toon Lab):
 
 ![The eleven slime kinds](slimes-sketch.png)
 
+### Looks tried
+
+Four kinds redrawn with more in them (suds for hair, a leaf caught in amber,
+a wind-up key, a furnace door for a mouth), then the same data drawn in eight
+of the library's looks (`art/slime-styles.model.js`). None is chosen yet.
+
+![Four slimes in eight looks](slime-styles.png)
+
 ### Diet lines
+
+The "On a quest" column is for later: slimes stay out of fights for now.
 
 | Slime | Eats | Odd jobs | On a quest |
 |---|---|---|---|
@@ -101,18 +120,19 @@ reword them so each matters in both the shop and on quests.
 
 ## Adventuring
 
-Small on purpose. You are the adventurer; slimes are your kit.
+Small on purpose. You fight alone for now; slimes help before and after
+(tonics to drink, gear they mended or made).
 
-- **Party**: you plus up to two slimes.
-- **You**: strike, guard, use an item. **Each slime**: its one trick from the
-  table above, on a cooldown.
+- **You**: strike, guard, use an item.
+- **Later, maybe**: a slime or two comes along, each with the one trick in
+  the table above.
 - **Quests** come from the guild board: *gather* (fetch things, maybe one
   fight), *hunt* (clear two or three fights), and *call-outs* (take the
   right slime to a job in town, no fighting).
 - **Gear** has three slots: weapon, armor, charm. One tier per level, and the
   best tier is made by your own slimes.
-- The existing turn-based combat code is reframed (party = you + two slimes)
-  and the element chart is dropped.
+- The existing turn-based combat code is reframed (one adventurer against the
+  monsters) and the element chart is dropped.
 
 ## The town map
 
@@ -133,7 +153,7 @@ A painted map. Click a place to go there. Places appear as you rank up.
 
 | | Level 1: New in town | Level 2: Known in town | Level 3: Worth crossing town for |
 |---|---|---|---|
-| **Slimes** | Dew, Scrub, Tack, Balm | Tin, Kiln, Gobble; fusions Steam and Solder; splitting | Tonic, Glow; the huddle |
+| **Slimes** (owned) | Dew, Scrub, Tack, Balm (about 4) | Tin, Kiln, Gobble; fusions Steam and Solder; splitting (about 8) | Tonic, Glow; the huddle (about 12) |
 | **Shop** | 2 stations, one-need orders | 3 stations, two-need orders, duos | 4 stations, contracts |
 | **Quests** | gather, first hunts | hunts, call-outs | night quests, big jobs |
 | **Gear** | hand-me-downs | guild-issue iron, Solder upgrades | slime-made (waterproof cloak, Tin buckler) |
@@ -163,10 +183,6 @@ Level 1 only, in this order:
 
 ## Open questions
 
-1. Day cycle (above) or keep real-time timers?
+1. Which look for the slimes (see "Looks tried"), and does the town share it?
 2. Is the adventurer a set character or one the player dresses and names?
-3. Do slimes come along in fights as described, or does the adventurer fight
-   alone and slimes only help between fights?
-4. How many slimes at the end of level 3: a dozen you know by name, or a
-   crowd of forty?
-5. Slime names: the working names above are placeholders.
+3. Slime names: the working names above are placeholders.
