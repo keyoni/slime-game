@@ -15,7 +15,8 @@ new kind of slime solves a real problem and a business grows out of that.
 - Slimes do not fight for now. The adventurer fights alone.
 - About a dozen slimes by the end of level 3, each known by name.
 - Scope: the first three levels only.
-- Still open: the look of the slimes (see "Looks tried").
+- The slimes are drawn in the bold cel look (heavy black line, one hard shadow).
+- Still open: whether slimes have faces (see "Without faces").
 
 ## The idea in one paragraph
 
@@ -63,6 +64,15 @@ a wind-up key, a furnace door for a mouth), then the same data drawn in eight
 of the library's looks (`art/slime-styles.model.js`). None is chosen yet.
 
 ![Four slimes in eight looks](slime-styles.png)
+
+### Without faces
+
+The bold cel look is chosen. A try at slimes with no eyes or mouth: wet
+shine, drips and a puddle; an optional core (one solid thing inside that
+drifts toward what the slime attends to); and moods read from the body alone
+(`art/slime-faceless.model.js`).
+
+![Faceless slimes: bare, with a core, acting](slime-faceless.png)
 
 ### Diet lines
 
@@ -183,6 +193,6 @@ Level 1 only, in this order:
 
 ## Open questions
 
-1. Which look for the slimes (see "Looks tried"), and does the town share it?
+1. Faces, a core, or nothing (see "Without faces")? Does the town share the bold cel look?
 2. Is the adventurer a set character or one the player dresses and names?
 3. Slime names: the working names above are placeholders.
