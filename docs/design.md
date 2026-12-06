@@ -16,7 +16,7 @@ new kind of slime solves a real problem and a business grows out of that.
 - About a dozen slimes by the end of level 3, each known by name.
 - Scope: the first three levels only.
 - Slimes have no faces: a see-through body with a core inside.
-- Still open: which of the soft looks to build on (see "Soft, see-through slimes").
+- The look builds on explorations A and C combined (see "A and C combined").
 
 ## The idea in one paragraph
 
@@ -98,6 +98,18 @@ folder's README has the command for its own clip. As written, five of the six
 take about 0.3 to 0.8 s to draw one frame in headless software rendering, so a
 game would bake them to sprites or simplify; the shader is the one that would
 run live on a GPU.
+
+#### A and C combined
+
+The owner picked A and C. `art/explore/lib-combo/` joins them: C's shapes and
+motion (built from how each material behaves) with A's cleaner jelly paint,
+one merged painter (`jellyGround`, `jellyBody`, `pressPair`), softer sagging
+bodies and a press where both slimes deform. About 42 ms a frame, down from
+400 to 850.
+
+![A and C combined](explore/lib-combo.jpg)
+
+In motion: [`explore/slimes-combined.mp4`](explore/slimes-combined.mp4).
 
 ### Diet lines
 
