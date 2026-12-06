@@ -91,6 +91,14 @@ the hand-written ones. C, where each kind's shape comes from how its material
 behaves (Scrub froths, Tack strings and clings, Tin beads up, Kiln slumps in
 folds), tells the kinds apart best.
 
+In motion: each explorer animated its scene as an 8 second loop (a hop and
+landing, a press, drips, bubbles). All six, twice each, are in
+[`explore/slimes-in-motion.mp4`](explore/slimes-in-motion.mp4); each source
+folder's README has the command for its own clip. As written, five of the six
+take about 0.3 to 0.8 s to draw one frame in headless software rendering, so a
+game would bake them to sprites or simplify; the shader is the one that would
+run live on a GPU.
+
 ### Diet lines
 
 The "On a quest" column is for later: slimes stay out of fights for now.

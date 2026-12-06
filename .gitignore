@@ -4,3 +4,5 @@ dist
 *.log
 .DS_Store
 docs/explore/*.png
+docs/explore/lib-*.mp4
+docs/explore/raw-*.mp4

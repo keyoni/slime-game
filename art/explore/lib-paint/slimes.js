@@ -140,7 +140,7 @@ function drawCup(ctx, x, y) {
  * under to its footprint (so nothing about it is a wall standing on a line).
  * `by` is the middle of where it touches; lumps are slow; `bumps` push the skin out.
  */
-function dome({ cx, by, w, h, a = 0.8, b = 0.88, lean = 0, foot = 0.085, belly = 0.27, al = 0.8, bl = 0.7, lump = 0, seed = 1, n = 140, bumps = [] }) {
+function dome({ cx, by, w, h, a = 0.8, b = 0.88, lean = 0, foot = 0.085, belly = 0.27, al = 0.8, bl = 0.7, lump = 0, seed = 1, n = 140, bumps = [], wob = null }) {
   const pts = [], wy = by - belly * h;
   for (let i = 0; i < n; i++) {
     const t = Math.PI - (i / n) * TAU, c = Math.cos(t), s = Math.sin(t);
@@ -149,14 +149,15 @@ function dome({ cx, by, w, h, a = 0.8, b = 0.88, lean = 0, foot = 0.085, belly =
     else { x = cx + (w / 2) * Math.sign(c) * Math.pow(Math.abs(c), al); y = wy + (belly * h + foot * w) * Math.pow(-s, bl); }
     let k = lump * (0.75 * noise1(i * 0.05 + seed, 3) + 0.25 * noise1(i * 0.17 + seed, 7));
     for (const m of bumps) k += m.amp * Math.exp(-(((i / n - m.t) / m.width) ** 2));
+    if (wob) k += wob.amp * Math.sin(TAU * wob.m * (i / n) + wob.ph);       // a ripple running round the skin (whole waves, so the ring stays closed)
     pts.push([x + k * c, y - k * Math.max(s, -0.2)]);
   }
   return pts;
 }
 
 /** Tack: a dome sitting on the counter's lip whose lower edge has run over it in drips. */
-function tackRing({ cx, w, h, drips }) {
-  const top = dome({ cx, by: FRONT - 26, w, h, a: 0.86, b: 0.86, lean: -0.04, belly: 0.3, lump: 7, seed: 5, n: 120 }).slice(0, 61); // left foot, over the top, right foot
+function tackRing({ cx, w, h, drips, lean = -0.04 }) {
+  const top = dome({ cx, by: FRONT - 26, w, h, a: 0.86, b: 0.86, lean, belly: 0.3, lump: 7, seed: 5, n: 120 }).slice(0, 61); // left foot, over the top, right foot
   const y0 = LIP + 16, low = [];
   const xr = top[top.length - 1][0], xl = top[0][0];
   low.push([xr + 3, FRONT - 44], [xr - 4, FRONT + 2], [xr - 20, y0 - 2]);
@@ -207,18 +208,19 @@ function castShadow(ctx, S) {
     ctx.restore();
     return;
   }
-  const k = S.heavy ?? 1;
-  if (S.damp !== 0) blob(ctx, chaikin(ell(b.cx - b.w * 0.02, S.by + b.w * 0.045, b.w * 0.6, b.w * 0.105, { n: 14 }).map(([x, y], i) => [x + 12 * noise1(i * 1.3 + S.seed, 2), y + 5 * noise1(i * 2.1 + S.seed, 5)]), 2, true), S.dampColor ?? '#8a6a52', 0.26, { blur: 3, mode: 'multiply' });
-  blob(ctx, ell(b.cx + b.w * 0.09, S.by + b.w * 0.04, b.w * 0.52, b.w * 0.085), S.shadow, 0.42 * k, { blur: 12 / k, mode: 'multiply' });
-  blob(ctx, ell(b.cx + b.w * 0.02, S.by + b.w * 0.045, b.w * 0.47, b.w * 0.05), S.shadow, 0.3 * k, { blur: 4, mode: 'multiply' });      // where it touches
-  blob(ctx, ell(b.cx + b.w * 0.3, S.by + b.w * 0.055, b.w * 0.2, b.w * 0.032), S.caustic, 0.55 * (S.causticA ?? 1), { blur: 8, mode: 'screen' });   // light gathered through the body
+  const k = S.heavy ?? 1, fy = S.floor ?? S.by, r = S.rest ?? b, up = clamp((S.lift ?? 0) / 200, 0, 1), q = 1 - 0.3 * up, sx = (S.lift ?? 0) * 0.28;
+  if (S.damp !== 0) blob(ctx, chaikin(ell(r.cx - r.w * 0.02, fy + r.w * 0.045, r.w * 0.6, r.w * 0.105, { n: 14 }).map(([x, y], i) => [x + 12 * noise1(i * 1.3 + S.seed, 2), y + 5 * noise1(i * 2.1 + S.seed, 5)]), 2, true), S.dampColor ?? '#8a6a52', 0.26, { blur: 3, mode: 'multiply' });
+  blob(ctx, ell(b.cx + b.w * 0.09 + sx, fy + r.w * 0.04, b.w * 0.52 * q, r.w * 0.085 * q), S.shadow, 0.42 * k * (1 - 0.4 * up), { blur: 12 / k + 10 * up, mode: 'multiply' });
+  blob(ctx, ell(b.cx + b.w * 0.02 + sx, fy + r.w * 0.045, b.w * 0.47 * q, r.w * 0.05 * q), S.shadow, 0.3 * k * clamp(1 - 6 * up, 0, 1), { blur: 4, mode: 'multiply' });      // where it touches
+  blob(ctx, ell(b.cx + b.w * 0.3 + sx, fy + r.w * 0.055, b.w * 0.2, r.w * 0.032), S.caustic, 0.55 * (S.causticA ?? 1) * (1 - 0.5 * up), { blur: 8, mode: 'screen' });   // light gathered through the body
 }
 
+let SCRATCH = null;
 function paintSlime(ctx, canvas, S) {
   const ring = S.ring, b = boxOf(ring);
   blob(ctx, ring, S.color, S.bleed ?? 0.3, { blur: 7, mode: 'multiply' });        // the wash bled a little past its edge while wet
   // 1. the lens: what is under the body, a little bigger and softer
-  const bg = makeCanvas(W, H); bg.getContext('2d').drawImage(canvas, 0, 0);
+  const bg = (SCRATCH ??= makeCanvas(W, H)); bg.getContext('2d').drawImage(canvas, 0, 0);
   ctx.save(); clipRing(ctx, ring);
   ctx.translate(b.cx, S.by); ctx.scale(S.lens, S.lens); ctx.translate(-b.cx, -S.by);
   ctx.filter = `blur(${S.blur ?? 1.2}px)`; ctx.drawImage(bg, 0, 0); ctx.restore();
@@ -298,49 +300,124 @@ function hexNut(ctx, x, y, r, rot) {
   blob(ctx, ell(x - r * 0.3, y - r * 0.22, r * 0.3, r * 0.08, { rot: -0.3 }), '#e9eef4', 0.8);
 }
 
+// ---------------------------------------------------------------- time (everything below is a pure function of t; the loop is DUR seconds)
+export const DUR = 8;
+const wave = (t, n, ph = 0) => Math.sin(TAU * ((n * t) / DUR) + ph);                 // n whole cycles in the loop, so it closes
+const knockAt = (t, t0, k, f) => { const d = t - t0; return d < 0 ? 0 : Math.exp(-k * d) * Math.sin(TAU * f * d); };   // a knock that rings and dies
+const ease = (u) => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
+const frac = (x) => x - Math.floor(x);
+/** Squash and stretch about the lowest point (the floor keeps hold of it), then lift. */
+function squash(R, cx, sx, sy, lift = 0) { let yb = -1e9; for (const p of R) yb = Math.max(yb, p[1]); return R.map(([x, y]) => [cx + (x - cx) * sx, yb + (y - yb) * sy - lift]); }
+
+// Scrub's hop: gather, push off, fly, land, ring. sy is its height as a share of rest.
+const HOP = { t0: 0.8, t1: 1.3, t2: 1.42, t3: 2.12, high: 140 };
+function scrubHop(t) {
+  const { t0, t1, t2, t3, high } = HOP;
+  if (t < t0) return { lift: 0, sy: 1 };
+  if (t < t1) return { lift: 0, sy: 1 - 0.26 * ease((t - t0) / (t1 - t0)) };
+  if (t < t2) return { lift: 0, sy: lerp(0.74, 1.42, ease((t - t1) / (t2 - t1))) };
+  if (t < t3) { const u = (t - t2) / (t3 - t2); return { lift: 4 * high * u * (1 - u), sy: 1.42 - 0.3 * Math.sin(Math.PI * u) }; }
+  const d = t - t3, e = Math.exp(-3.3 * d), w = TAU * 2.1 * d;
+  return { lift: 0, sy: 1 + e * (0.42 * Math.cos(w) - 0.5 * Math.sin(w)) };          // lands still stretched, flattens, overshoots, settles
+}
+function scrubRing(t) {
+  const { lift, sy } = scrubHop(t), air = clamp(lift / 40, 0, 1);
+  const shake = t > HOP.t3 ? Math.exp(-2.6 * (t - HOP.t3)) : 0;
+  const s = sy * (1 + 0.02 * wave(t, 6)), sx = Math.pow(s, -0.55);                   // light and quick
+  const R = dome({ cx: 350, by: 622, w: 440, h: 232, a: 0.84, b: 0.84, lean: 0.04 + 0.012 * wave(t, 3, 1), lump: 9, seed: 2, belly: lerp(0.27, 0.44, air), bl: lerp(0.7, 0.86, air),
+    bumps: [{ t: 0.39, amp: 24 * (1 - air), width: 0.06 }, { t: 0.14, amp: 10, width: 0.06 }], wob: { amp: 2 + 11 * shake, m: 3, ph: -TAU * 12 * t / DUR } });
+  return squash(R, 350, sx, s, lift);
+}
+
+// Kiln leans its weight into Tin, holds, lets go and swings back past rest.
+const PRESS = { t0: 4.3, t1: 5.2, t2: 5.6 };
+function press(t) {
+  const { t0, t1, t2 } = PRESS;
+  if (t < t0) return 0;
+  if (t < t1) return ease((t - t0) / (t1 - t0));
+  if (t < t2) return 1;
+  const d = t - t2; return Math.exp(-3.2 * d) * Math.cos(TAU * 1.3 * d);
+}
+function tinRing(t) {
+  const p = press(t);
+  const s = 1 + 0.008 * wave(t, 12) + 0.06 * p + 0.03 * knockAt(t, HOP.t3, 5, 4) + 0.03 * knockAt(t, PRESS.t2, 5, 3.4);   // tight and fast, never much
+  const cx = 1058 - 7 * p;
+  return squash(dome({ cx, by: 640, w: 372, h: 150, a: 0.7, b: 0.74, belly: 0.36, foot: 0.07, al: 0.72, bl: 0.62, lump: 2.5, seed: 9 }), cx - 60, Math.pow(s, -0.5) * (1 - 0.025 * p), s);
+}
+function kilnRing(t) {
+  const p = press(t);
+  const s = 1 + 0.035 * wave(t, 1) + 0.045 * knockAt(t, HOP.t3 + 0.05, 1.7, 0.8) - 0.05 * p;                              // very slow
+  const cx = 1352 - 34 * p;
+  const R = squash(dome({ cx, by: 650, w: 350, h: 262, a: 0.86, b: 0.88, lean: -0.06 - 0.09 * p + 0.02 * wave(t, 1, 2), lump: 8, seed: 14 }), cx, Math.pow(s, -0.55), s);
+  return pressAgainst(R, tinRing(t), { gap: 4, over: 16 + 8 * Math.max(0, p) });
+}
+
+// Tack: slow and stretchy. Its middle drip grows, necks and lets go once a loop.
+const DRIP = { fall: 7.2, grow: 6.9, y0: LIP + 16 };
+function tackState(t) {
+  const br = wave(t, 2), knock = knockAt(t, HOP.t3 + 0.08, 2, 1.1);
+  const ph = (((t - DRIP.fall) % DUR) + DUR) % DUR;                                   // seconds since the drop let go
+  let len, neck, r;
+  if (ph < DRIP.grow) { const u = ph / DRIP.grow; len = lerp(16, 44, Math.pow(u, 1.3)) + 14 * Math.exp(-4.5 * ph) * Math.cos(TAU * 2 * ph); neck = lerp(9, 10, u); r = lerp(8, 16, Math.sqrt(u)); }
+  else { const v = (ph - DRIP.grow) / (DUR - DRIP.grow); len = 44 + 24 * v * v; neck = lerp(10, 2.6, Math.pow(v, 0.7)); r = 16; }
+  const drips = [{ x: 636, len: 36 + 5 * wave(t, 1, 1) + 10 * knock, neck: 11, r: 15 }, { x: 742, len: len + 8 * knock, neck, r }, { x: 828, len: 22 + 4 * wave(t, 1, 3) + 8 * knock, neck: 12, r: 14 }];
+  const drop = ph < 0.3 ? { x: 742, y: DRIP.y0 + 68 + 0.5 * 2200 * ph * ph, r: 15, stretch: 1 + 2.5 * ph } : null;
+  return { drips, drop, h: 186 * (1 + 0.035 * br + 0.05 * knock), w: 330 * (1 - 0.018 * br - 0.02 * knock), lean: -0.04 + 0.025 * wave(t, 1), br, knock };
+}
+
+const RESTS = {};
+const rest = (name, fn) => (RESTS[name] ??= boxOf(fn(0)));
+
 // ---------------------------------------------------------------- the four kinds
-function cast() {
+function cast(t) {
   // SCRUB: a tall soapy dome, lumpy with bubbles, foam on its crown; it has swallowed the teacup
+  const hop = scrubHop(t);
   const scrub = {
-    name: 'Scrub', by: 622, seed: 3,
-    ring: dome({ cx: 350, by: 622, w: 440, h: 232, a: 0.84, b: 0.84, lean: 0.04, lump: 9, seed: 2, bumps: [{ t: 0.39, amp: 24, width: 0.06 }, { t: 0.14, amp: 10, width: 0.06 }] }),
+    name: 'Scrub', floor: 622, by: 622 - hop.lift, lift: hop.lift, seed: 3, ring: scrubRing(t), rest: rest('scrub', scrubRing),
+    lag: boxOf(scrubRing(t - 0.1)), foam: boxOf(scrubRing(t - 0.03)),
     color: '#a9d3ee', deep: '#6f93d6', tint: '#c3b0ea', glow: '#e8fbff', shadow: '#5d7ea8', caustic: '#f2fbff', line: '#4f6ea6',
-    milk: 0.5, milkColor: '#cfe6f8', blooms: [[0.66, 0.34, 40], [0.2, 0.66, 26]], lens: 1.07, rim: 0.42, belly: 0.22, wash: { alpha: 0.6, miss: 2.6, pool: 0.8, edge: 0.9, bloom: 2, offset: 0.2, spill: 0.6 },
+    milk: 0.5, milkColor: '#cfe6f8', blooms: [[0.66, 0.34, 40], [0.2, 0.66, 26]], lens: 1.07 + 0.12 * (1 - hop.sy), rim: 0.42, belly: 0.22, wash: { alpha: 0.6, miss: 2.6, pool: 0.8, edge: 0.9, bloom: 2, offset: 0.2, spill: 0.6 },
     lights: [{ u: 0.22, v: 0.3, rx: 40, ry: 15, rot: -0.8, a: 0.7, blur: 5 }, { u: 0.33, v: 0.17, rx: 9, ry: 5, rot: -0.4, a: 0.9, blur: 0.8 }],
     inside(ctx, b) {
-      // the core: a worn nub of soap, darker than the body
-      const cx = b.x0 + b.w * 0.36, cy = b.y0 + b.h * 0.56;
-      const nubR = chaikin(ell(cx, cy, 30, 20, { n: 8, rot: -0.3 }), 2, true);
+      // the core: a worn nub of soap, darker than the body. It lags behind the body and catches up
+      const L = this.lag, cx = L.x0 + L.w * 0.36, cy = clamp(L.y0 + L.h * 0.56, b.y0 + 40, b.y1 - 34);
+      const nubR = chaikin(ell(cx, cy, 30, 20, { n: 8, rot: -0.3 + 0.25 * knockAt(t, HOP.t3, 2.5, 1.4) }), 2, true);
       blob(ctx, shift(nubR, 3, 5), '#4f5fa8', 0.9, { blur: 1 });
       blob(ctx, nubR, '#7f8fd6', 1, { blur: 0.6 });
       blob(ctx, ell(cx - 8, cy - 7, 13, 4, { rot: -0.35 }), '#e9efff', 0.9, { blur: 0.8 });
-      // bubbles coming off it
+      // bubbles coming off it, rising to the foam
       const rnd = mulberry32(8);
-      for (let i = 0; i < 16; i++) bubble(ctx, cx + 20 + rnd() * 70 - i * 2, cy - 26 - i * 9 - rnd() * 10, 3 + rnd() * 7, { fill: 0.25 });
+      for (let i = 0; i < 16; i++) {
+        const u = frac((t * (2 + (i % 3))) / DUR + rnd()), x = cx + 14 + rnd() * 80 + 7 * Math.sin(TAU * (u * 2 + i * 0.37)), r = 3 + rnd() * 7;
+        ctx.save(); ctx.globalAlpha = Math.pow(Math.sin(Math.PI * u), 0.6); bubble(ctx, x, lerp(cy - 22, b.y0 + 34, u), r * (0.7 + 0.5 * u), { fill: 0.25 }); ctx.restore();
+      }
     },
-    over(ctx, b) {
-      const rnd = mulberry32(21);
-      for (let i = 0; i < 22; i++) { const u = rnd(), a = Math.PI * (1.08 + 0.84 * u); bubble(ctx, b.cx + 10 + Math.cos(a) * b.w * 0.36 * (0.5 + rnd() * 0.5), b.y0 + 34 + Math.sin(a) * 26 + rnd() * 22, 8 + rnd() * 17, { fill: 0.82 }); }
+    over(ctx) {
+      const b = this.foam, rnd = mulberry32(21);
+      for (let i = 0; i < 22; i++) { const u = rnd(), a = Math.PI * (1.08 + 0.84 * u); bubble(ctx, b.cx + 10 + Math.cos(a) * b.w * 0.36 * (0.5 + rnd() * 0.5), b.y0 + 34 + Math.sin(a) * 26 + rnd() * 22 + 2 * wave(t, 4, i), (8 + rnd() * 17) * (1 + 0.06 * wave(t, 3, i * 1.7)), { fill: 0.82 }); }
     },
-    after(ctx, b) {
-      const rnd = mulberry32(5);
-      for (let i = 0; i < 9; i++) bubble(ctx, b.cx - 40 + rnd() * 150, b.y0 - 2 - rnd() * 24, 7 + rnd() * 15, { fill: 0.86 });      // foam past the outline
-      for (const [x, y, r] of [[250, 300, 15], [470, 260, 10], [196, 380, 7], [520, 330, 6]]) bubble(ctx, x, y, r, { fill: 0.3 });
-      for (let i = 0; i < 9; i++) bubble(ctx, b.x0 - 12 + rnd() * 70, b.y1 - 4 - rnd() * 16, 4 + rnd() * 9, { fill: 0.85 });           // suds at its foot
+    after(ctx) {
+      const b = this.foam, r0 = this.rest, rnd = mulberry32(5);
+      for (let i = 0; i < 9; i++) bubble(ctx, b.cx - 40 + rnd() * 150, b.y0 - 2 - rnd() * 24 + 2 * wave(t, 4, i * 2), (7 + rnd() * 15) * (1 + 0.06 * wave(t, 3, i)), { fill: 0.86 });      // foam past the outline
+      for (let i = 0; i < 5; i++) {                                                                                                // loose ones drifting up
+        const u = frac(t / DUR + rnd()), x = r0.cx - 150 + rnd() * 330 + 14 * Math.sin(TAU * (u * 1.5 + i * 0.3)), r = 5 + rnd() * 11;
+        ctx.save(); ctx.globalAlpha = Math.sin(Math.PI * u); bubble(ctx, x, r0.y0 - 20 - 190 * u, r, { fill: 0.3 }); ctx.restore();
+      }
+      for (let i = 0; i < 9; i++) bubble(ctx, r0.x0 - 12 + rnd() * 70, r0.y1 - 4 - rnd() * 16, 4 + rnd() * 9, { fill: 0.85 });         // suds at its foot
     },
   };
 
   // TIN: quicksilver. Low, heavy, a tight bead; the least see-through, it mirrors the room in bands
-  const tinRing = dome({ cx: 1058, by: 640, w: 372, h: 150, a: 0.7, b: 0.74, belly: 0.36, foot: 0.07, al: 0.72, bl: 0.62, lump: 2.5, seed: 9 });
   const tin = {
-    name: 'Tin', by: 640, edgeLight: 0.6, seed: 7, heavy: 1.5, damp: 0, ring: tinRing,
+    name: 'Tin', by: 640, edgeLight: 0.6, seed: 7, heavy: 1.5, damp: 0, ring: tinRing(t), rest: rest('tin', tinRing),
     color: '#a9b4c6', deep: '#566079', tint: '#8f9bb6', glow: '#f4f8ff', shadow: '#4a4f66', caustic: '#ffffff', causticA: 0.4, line: '#3f475c',
     milk: 0.5, milkColor: '#dfe5ee', lens: 1.03, blur: 2.2, rim: 0.6, rimW: 18, rimBlur: 6, belly: 0.2, tintA: 0.2, lineW: 1.3, lineA: 0.75,
     wash: { alpha: 0.9, miss: 1, pool: 0.5, edge: 1.6, bloom: 0, offset: 0, spill: 0.15 },
     lights: [{ u: 0.2, v: 0.2, rx: 34, ry: 7, rot: -0.3, a: 0.95, blur: 0.6 }, { u: 0.32, v: 0.12, rx: 7, ry: 4, a: 1, blur: 0.4 }],
     inside(ctx, b) {
-      bolt(ctx, b.x0 + b.w * 0.34, b.y0 + b.h * 0.76, 92, -0.2);
-      blob(ctx, chaikin(ell(b.x0 + b.w * 0.7, b.y0 + b.h * 0.42, 15, 10, { n: 5, rot: 0.4 }), 2, true), '#2f3546', 1, { blur: 0.8 });    // the core: a dark lodestone
+      bolt(ctx, b.x0 + b.w * 0.34 - 8 * press(t - 0.25), b.y0 + b.h * 0.76, 92, -0.2 - 0.05 * press(t - 0.25));
+      const dx = -16 * press(t - 0.18) + 6 * knockAt(t, HOP.t3 + 0.06, 5, 4);                                                 // the core: a dark lodestone, a beat behind
+      blob(ctx, chaikin(ell(b.x0 + b.w * 0.7 + dx, b.y0 + b.h * 0.42, 15, 10, { n: 5, rot: 0.4 }), 2, true), '#2f3546', 1, { blur: 0.8 });
     },
     over(ctx, b) {
       const R = this.ring;
@@ -351,45 +428,48 @@ function cast() {
       for (const k of [-1.5, -0.5, 0.5, 1.5]) { ctx.beginPath(); ctx.moveTo(b.cx + k * 50, b.y0 + b.h * 0.6); ctx.quadraticCurveTo(b.cx + k * 76, b.y0 + b.h * 0.8, b.cx + k * 120, b.y1); ctx.stroke(); }   // their seams, bent
       ctx.restore();
       blob(ctx, [...R, ...shift(R, 5, -7)], '#f4f7fb', 0.75, { blur: 1.2, rule: 'evenodd' });                                 // the floor's light under its chin
-      blob(ctx, ell(b.x1 - 44, b.y0 + b.h * 0.56, 34, 50), '#ff9c7c', 0.6, { blur: 14, mode: 'multiply' });
-      blob(ctx, ell(b.x0 + 60, b.y0 + b.h * 0.6, 30, 34), '#f0b955', 0.5, { blur: 14, mode: 'multiply' });                   // and Tack's on the other                  // Kiln's colour on its flank
+      blob(ctx, ell(b.x1 - 44, b.y0 + b.h * 0.56, 34 + 10 * Math.max(0, press(t)), 50), '#ff9c7c', 0.6, { blur: 14, mode: 'multiply' });   // Kiln's colour on its flank
+      blob(ctx, ell(b.x0 + 60, b.y0 + b.h * 0.6, 30, 34), '#f0b955', 0.5, { blur: 14, mode: 'multiply' });                   // and Tack's on the other
     },
-    after(ctx, b) {
+    after(ctx) {
+      const b = this.rest, j = knockAt(t, HOP.t3, 5, 4);
       for (const [x, y, r] of [[b.cx - 20, b.y1 + 24, 10], [b.cx + 14, b.y1 + 38, 5.5], [b.cx - 62, b.y1 + 34, 4]]) {            // beads it left behind
+        const ry = r * 0.72 * (1 + 0.25 * j);
         blob(ctx, ell(x + 3, y + 3, r * 1.1, r * 0.5), '#4a4f66', 0.5, { blur: 2, mode: 'multiply' });
-        blob(ctx, ell(x, y, r, r * 0.72), '#9aa5b8', 1); blob(ctx, ell(x, y + r * 0.2, r * 0.9, r * 0.4), '#5d6880', 0.6, { blur: 1 });
+        blob(ctx, ell(x, y + r * 0.72 - ry, r, ry), '#9aa5b8', 1); blob(ctx, ell(x, y + r * 0.2, r * 0.9, r * 0.4), '#5d6880', 0.6, { blur: 1 });
         blob(ctx, ell(x - r * 0.3, y - r * 0.3, r * 0.4, r * 0.2), '#ffffff', 0.95);
       }
     },
   };
 
-  // KILN: a warm gumdrop, soft at every edge, lit from inside by its ember; it is leaning its whole weight on Tin
-  const kilnRing = pressAgainst(dome({ cx: 1352, by: 650, w: 350, h: 262, a: 0.86, b: 0.88, lean: -0.06, lump: 8, seed: 14 }), tinRing, { gap: 4, over: 16 });
+  // KILN: a warm gumdrop, soft at every edge, lit from inside by its ember; it leans its whole weight on Tin
+  const pulse = 1 + 0.14 * wave(t, 3) + 0.06 * wave(t, 7, 1) + 0.18 * Math.max(0, press(t));
   const kiln = {
-    name: 'Kiln', by: 650, seed: 11, ring: kilnRing,
+    name: 'Kiln', by: 650, seed: 11, ring: kilnRing(t), rest: rest('kiln', kilnRing), lag: boxOf(kilnRing(t - 0.24)), pulse,
     color: '#f2a08c', deep: '#cf5f6e', tint: '#f6c26a', glow: '#fff1c9', shadow: '#a5606a', caustic: '#ffe2a8', causticA: 1.2, line: '#a8485a',
-    milk: 0.16, lens: 1.08, tintA: 0.3, blooms: [[0.78, 0.34, 38], [0.24, 0.8, 24]], wash: { alpha: 0.85, miss: 2.2, pool: 0.9, edge: 0.7, bloom: 2, offset: 0.3, spill: 1.3 },
+    milk: 0.16, lens: 1.08 + 0.03 * press(t), tintA: 0.3, blooms: [[0.78, 0.34, 38], [0.24, 0.8, 24]], wash: { alpha: 0.85, miss: 2.2, pool: 0.9, edge: 0.7, bloom: 2, offset: 0.3, spill: 1.3 },
     lights: [{ u: 0.36, v: 0.2, rx: 40, ry: 17, rot: -0.7, a: 0.75 }, { u: 0.5, v: 0.1, rx: 8, ry: 5, a: 0.9, blur: 0.6 }],
     core: [0.47, 0.58],
     over(ctx, b) {
-      const cx = b.x0 + b.w * this.core[0], cy = b.y0 + b.h * this.core[1];
-      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 175);
-      g.addColorStop(0, rgba('#fff6cf', 1)); g.addColorStop(0.35, rgba('#ffdc8c', 0.75)); g.addColorStop(1, rgba('#ff9a5a', 0));
-      ctx.save(); ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = g; ctx.fillRect(b.x0, b.y0, b.w, b.h); ctx.restore();
+      const L = this.lag, cx = L.x0 + L.w * this.core[0], cy = L.y0 + L.h * this.core[1];
+      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 175 * pulse);
+      g.addColorStop(0, rgba('#fff6cf', 1)); g.addColorStop(0.35, rgba('#ffdc8c', clamp(0.75 * pulse, 0, 1))); g.addColorStop(1, rgba('#ff9a5a', 0));
+      ctx.save(); ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = g; ctx.fillRect(b.x0 - 40, b.y0 - 40, b.w + 80, b.h + 80); ctx.restore();
       // the ember: a coal with lit cracks
-      const at = (L, k = 1) => chaikin(L.map(([x, y]) => [cx + x * k, cy + y * k]), 1, true);
+      const at = (P) => chaikin(P.map(([x, y]) => [cx + x, cy + y]), 1, true);
       const coal = at([[-40, 6], [-26, -20], [2, -28], [34, -16], [42, 8], [22, 24], [-12, 28]]);
-      blob(ctx, coal, '#ffb04a', 1, { blur: 11 });
+      blob(ctx, coal, '#ffb04a', clamp(pulse, 0, 1), { blur: 11 * pulse });
       blob(ctx, coal, '#a53e2e', 1, { blur: 0.8 });
       blob(ctx, at([[-40, 6], [-26, -20], [2, -28], [10, -8], [-10, 6], [-12, 28]]), '#c9523a', 1, { blur: 1 });           // its lit face
-      for (const [L, c, bl] of [[[[-30, 2], [-18, -12], [0, -14], [6, -2], [-8, 10], [-22, 14]], '#ffb347', 2], [[[-22, 2], [-12, -7], [-1, -6], [-6, 6], [-16, 9]], '#fff3c0', 1.5],
-        [[[14, 2], [26, -6], [34, 4], [22, 14]], '#ff9d3c', 2], [[[19, 3], [26, -1], [29, 5], [23, 9]], '#ffe9a0', 1.2], [[[2, 16], [12, 12], [14, 20], [4, 23]], '#ffb347', 1.5]]) blob(ctx, at(L), c, 1, { blur: bl });
-      for (const [x, y, r] of [[18, -42, 3], [-10, -58, 2.2], [30, -76, 1.8], [4, -96, 1.5]]) blob(ctx, ell(cx + x, cy + y, r, r), '#fff0b0', 0.95, { blur: 0.6 });
+      const hot = clamp(0.55 + 0.45 * pulse + 0.2 * wave(t, 5, 2), 0, 1);
+      for (const [P, c, bl] of [[[[-30, 2], [-18, -12], [0, -14], [6, -2], [-8, 10], [-22, 14]], '#ffb347', 2], [[[-22, 2], [-12, -7], [-1, -6], [-6, 6], [-16, 9]], '#fff3c0', 1.5],
+        [[[14, 2], [26, -6], [34, 4], [22, 14]], '#ff9d3c', 2], [[[19, 3], [26, -1], [29, 5], [23, 9]], '#ffe9a0', 1.2], [[[2, 16], [12, 12], [14, 20], [4, 23]], '#ffb347', 1.5]]) blob(ctx, at(P), c, hot, { blur: bl });
+      for (let i = 0; i < 5; i++) { const u = frac((t * (1 + (i % 2))) / DUR + i * 0.23); blob(ctx, ell(cx - 14 + i * 9 + 7 * Math.sin(TAU * (u + i * 0.4)), cy - 34 - 80 * u, 2.6 * (1 - 0.5 * u), 2.6 * (1 - 0.5 * u), { n: 10 }), '#fff0b0', 0.95 * Math.sin(Math.PI * u), { blur: 0.6 }); }   // sparks
     },
     after(ctx, b) {
-      // heat coming off its crown: three dry rose strokes
+      // heat coming off its crown: three dry rose strokes, climbing
       for (let k = 0; k < 3; k++) {
-        const x = b.cx - 46 + k * 44, pts = []; for (let j = 0; j <= 12; j++) pts.push([x + 9 * Math.sin(j * 0.8 + k * 2), b.y0 - 14 - j * 6 - k * 5]);
+        const x = b.cx - 46 + k * 44, pts = []; for (let j = 0; j <= 12; j++) pts.push([x + 9 * Math.sin(j * 0.8 + k * 2 - TAU * 2 * t / DUR), b.y0 - 14 - j * 6 - k * 5]);
         ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.filter = 'blur(3.5px)'; ctx.strokeStyle = rgba('#d98a86', 0.2); ctx.lineWidth = 7; ctx.lineCap = 'round';
         ctx.beginPath(); pts.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py))); ctx.stroke(); ctx.restore();
       }
@@ -397,51 +477,63 @@ function cast() {
   };
 
   // TACK: amber sap. The clearest and the slowest: it has run over the counter's lip and hangs in drips
-  const drips = [{ x: 636, len: 36, neck: 11, r: 15 }, { x: 742, len: 70, neck: 10, r: 18 }, { x: 828, len: 22, neck: 12, r: 14 }];
+  const T = tackState(t), TL = tackState(t - 0.35);
   const tack = {
     name: 'Tack', by: FRONT - 4, seed: 17, shadowOn: 'face',
-    ring: tackRing({ cx: 735, w: 330, h: 186, drips }),
+    ring: tackRing({ cx: 735, w: T.w, h: T.h, drips: T.drips, lean: T.lean }), rest: rest('tack', (u) => tackRing({ cx: 735, w: 330, h: 186, drips: [{ x: 636, len: 36, neck: 11, r: 15 }, { x: 742, len: 40, neck: 10, r: 14 }, { x: 828, len: 22, neck: 12, r: 14 }] })),
     color: '#f0b955', deep: '#c9722e', tint: '#e98f4a', glow: '#fff2b8', shadow: '#7a4a2e', caustic: '#ffe9a8', line: '#9a5a20',
-    milk: 0.08, lens: 1.1, blur: 0.8, blooms: [[0.74, 0.3, 30]], rim: 0.55, belly: 0.4, wash: { alpha: 0.95, miss: 2.2, pool: 1.2, edge: 1, bloom: 1, offset: 0.2, spill: 0.5 },
+    milk: 0.08, lens: 1.1 + 0.02 * T.br, blur: 0.8, blooms: [[0.74, 0.3, 30]], rim: 0.55, belly: 0.4, wash: { alpha: 0.95, miss: 2.2, pool: 1.2, edge: 1, bloom: 1, offset: 0.2, spill: 0.5 },
     lights: [{ u: 0.27, v: 0.2, rx: 9, ry: 46, rot: 0.42, a: 0.9, blur: 0.8 }, { u: 0.36, v: 0.13, rx: 5, ry: 14, rot: 0.5, a: 0.9, blur: 0.5 }],
-    inside(ctx, b) {
-      leaf(ctx, b.x0 + b.w * 0.46, b.y0 + b.h * 0.3, 78, 0.5, '#8a9a44');
-      const cx = b.x0 + b.w * 0.42, cy = b.y0 + b.h * 0.56;        // the core: a hard bead of old resin
+    inside(ctx) {
+      // what is caught in it rides the body a third of a second late
+      const b = this.rest, dx = 190 * (TL.lean + 0.04) + 6 * TL.knock, dy = -186 * 0.5 * (0.035 * TL.br + 0.05 * TL.knock);
+      leaf(ctx, b.x0 + b.w * 0.46 + dx * 1.3, b.y0 + b.h * 0.3 + dy * 1.4, 78, 0.5 + 0.06 * wave(t - 0.35, 1), '#8a9a44');
+      const cx = b.x0 + b.w * 0.42 + dx, cy = b.y0 + b.h * 0.56 + dy;        // the core: a hard bead of old resin
       const bead = chaikin([[cx, cy - 24], [cx + 17, cy - 4], [cx + 13, cy + 16], [cx - 4, cy + 21], [cx - 16, cy + 4]], 2, true);
       blob(ctx, bead, '#8a3d1c', 1, { blur: 0.6 }); blob(ctx, ell(cx - 4, cy - 6, 4, 8, { rot: 0.5 }), '#ffcf8a', 0.9, { blur: 0.6 });
-      for (const [x, y, r] of [[0.66, 0.5, 5], [0.7, 0.4, 3], [0.3, 0.44, 4]]) bubble(ctx, b.x0 + b.w * x, b.y0 + b.h * y, r, { fill: 0.3, rim: '#b9772e' });
+      for (const [x, y, r] of [[0.66, 0.5, 5], [0.7, 0.4, 3], [0.3, 0.44, 4]]) bubble(ctx, b.x0 + b.w * x + dx * 0.8, b.y0 + b.h * y + dy, r, { fill: 0.3, rim: '#b9772e' });
     },
-    over(ctx, b) {
-      for (const d of drips) blob(ctx, ell(d.x - d.r * 0.3, LIP + 16 + d.len - d.r * 0.2, d.r * 0.22, d.r * 0.55, { rot: 0.2 }), PAPER, 0.9, { blur: 0.6 });
+    over(ctx) {
+      for (const d of T.drips) blob(ctx, ell(d.x - d.r * 0.3, DRIP.y0 + d.len - d.r * 0.2, d.r * 0.22, d.r * 0.55, { rot: 0.2 }), PAPER, 0.9, { blur: 0.6 });
     },
     after(ctx) {
-      // one drop already gone
-      const d = ell(752, 892, 6, 8); wash(ctx, d, '#f0b955', { alpha: 1.2, miss: 2, edge: 1.2 }, 91);
+      if (!T.drop) return;                                              // the drop that let go
+      const d = T.drop, R = ell(d.x, d.y, d.r / Math.sqrt(d.stretch), d.r * 1.15 * d.stretch);
+      wash(ctx, R, '#f0b955', { alpha: 1.3, miss: 2, edge: 1.2, bloom: 0 }, 91); blob(ctx, ell(d.x - 4, d.y - 5, 2.5, 6), PAPER, 0.9, { blur: 0.6 });
     },
   };
   return [scrub, tin, kiln, tack];
 }
 
 // ---------------------------------------------------------------- the frame
-export function draw(canvas) {
+let ROOM = null, SHEET = null, GRAIN = null;
+/** Draw the frame at time t (seconds). t and t + DUR draw the same picture. */
+export function draw(canvas, t = 0) {
+  t = ((t % DUR) + DUR) % DUR;
   const ctx = canvas.getContext('2d');
-  drawRoom(ctx);
-  // where Scrub has been: a cleaner, paler streak with suds left in it
-  blob(ctx, chaikin([[-20, 600], [130, 596], [200, 610], [200, 668], [120, 676], [-20, 672]], 2, true), PAPER, 0.4, { blur: 9 });
-  for (const [x, y, l] of [[30, 618, 60], [84, 640, 40], [20, 656, 34], [120, 626, 26]]) blob(ctx, ell(x + l / 2, y, l / 2, 1.6, { n: 16 }), '#ffffff', 0.7, { blur: 0.8 });
-  drawCloth(ctx);
-  const slimes = cast();
+  if (!ROOM) {                       // what never moves is painted once: the room, the sheet of paper
+    ROOM = makeCanvas(W, H); const r = ROOM.getContext('2d');
+    drawRoom(r);
+    // where Scrub has been: a cleaner, paler streak with suds left in it
+    blob(r, chaikin([[-20, 600], [130, 596], [200, 610], [200, 668], [120, 676], [-20, 672]], 2, true), PAPER, 0.4, { blur: 9 });
+    for (const [x, y, l] of [[30, 618, 60], [84, 640, 40], [20, 656, 34], [120, 626, 26]]) blob(r, ell(x + l / 2, y, l / 2, 1.6, { n: 16 }), '#ffffff', 0.7, { blur: 0.8 });
+    drawCloth(r);
+    SHEET = makePaper(W, H, { seed: 4, grain: 0.07, blotch: 0.05 }); GRAIN = makeGrain(192, 3);
+  }
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
+  ctx.drawImage(ROOM, 0, 0);
+  const slimes = cast(t);
   for (const S of slimes) castShadow(ctx, S);
   // Kiln's ember lights the boards round it
-  blob(ctx, ell(1380, 700, 230, 60), '#ffc56a', 0.5, { blur: 30, mode: 'overlay' });
+  blob(ctx, ell(1380, 700, 230, 60), '#ffc56a', clamp(0.5 * slimes[2].pulse, 0, 1), { blur: 30, mode: 'overlay' });
   drawCup(ctx, 470, 622);
   for (const S of slimes) paintSlime(ctx, canvas, S);
-  for (const S of slimes) { const b = boxOf(S.ring); spatter(ctx, b.cx + b.w * 0.25, S.shadowOn ? 850 : b.y1 + 18, S.color, S.seed + 40, 5, b.w * 0.45); }
+  for (const S of slimes) { const b = S.rest; spatter(ctx, b.cx + b.w * 0.25, S.shadowOn ? 850 : b.y1 + 18, S.color, S.seed + 40, 5, b.w * 0.45); }
   // names, small, in pencil
   ctx.save(); ctx.font = 'italic 22px Georgia, serif'; ctx.fillStyle = 'rgba(84,66,60,0.6)'; ctx.textAlign = 'center';
   for (const [n, x, y] of [['Scrub', 330, 730], ['Tack', 950, 868], ['Tin', 1040, 740], ['Kiln', 1380, 750]]) ctx.fillText(n, x, y);
   ctx.restore();
-  // the sheet: paper tooth over everything, a little granulation
-  overlay(ctx, makePaper(W, H, { seed: 4, grain: 0.07, blotch: 0.05 }), { alpha: 0.9, mode: 'multiply' });
-  overlay(ctx, makeGrain(192, 3), { alpha: 0.06, mode: 'soft-light', w: W, h: H });
+  // the sheet: paper tooth over everything, a little granulation (the same sheet every frame, so it holds still)
+  overlay(ctx, SHEET, { alpha: 0.9, mode: 'multiply' });
+  overlay(ctx, GRAIN, { alpha: 0.06, mode: 'soft-light', w: W, h: H });
 }

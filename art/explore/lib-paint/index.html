@@ -4,6 +4,12 @@
 <style>body{margin:0;background:#ddd}canvas{display:block}</style>
 <canvas id="c" width="1600" height="900"></canvas>
 <script type="module">
-  import { draw } from './slimes.js';
-  try { draw(document.getElementById('c')); window.DONE = true; } catch (e) { console.error(e.stack || e); window.DONE = 'error'; }
+  import { draw, DUR } from './slimes.js';
+  const c = document.getElementById('c'), q = new URLSearchParams(location.search);
+  // drawAt(t) draws one moment and returns the milliseconds it took; ?play runs the loop live
+  window.drawAt = (t) => { const a = performance.now(); draw(c, t); c.getContext('2d').getImageData(0, 0, 1, 1); return performance.now() - a; };
+  try {
+    window.drawAt(Number(q.get('t') ?? 0)); window.DONE = true;
+    if (q.has('play')) { const t0 = performance.now(); const tick = () => { draw(c, ((performance.now() - t0) / 1000) % DUR); requestAnimationFrame(tick); }; tick(); }
+  } catch (e) { console.error(e.stack || e); window.DONE = 'error'; }
 </script>

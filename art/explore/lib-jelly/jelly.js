@@ -43,11 +43,14 @@ export function normalsOf(pts) {
   });
 }
 
-function snapshot(canvas) {
+// a copy of the part of the canvas a body looks through (not the whole frame: this runs per body, per frame)
+function snapshot(canvas, x0, y0, x1, y1) {
+  const x = Math.max(0, Math.floor(x0)), y = Math.max(0, Math.floor(y0));
+  const w = Math.max(1, Math.min(canvas.width, Math.ceil(x1)) - x), h = Math.max(1, Math.min(canvas.height, Math.ceil(y1)) - y);
   const c = document.createElement('canvas');
-  c.width = canvas.width; c.height = canvas.height;
-  c.getContext('2d').drawImage(canvas, 0, 0);
-  return c;
+  c.width = w; c.height = h;
+  c.getContext('2d').drawImage(canvas, x, y, w, h, 0, 0, w, h);
+  return { c, x, y };
 }
 
 // the runs of outline points whose normal faces `dir` more than `thr`, inset by d px
@@ -113,9 +116,10 @@ export function jellyBody(ctx, pts, o) {
   const nrm = normalsOf(pts);
   const by = o.baseY ?? b.y1;
   const cx = b.cx, cy = by - (by - b.y0) * 0.42;
-  const snap = snapshot(ctx.canvas);
   const path = () => { ctx.beginPath(); tracePts(ctx, pts); };
   const mirror = o.mirror ?? 0;
+  // the mirror also needs the counter in front of the body (it is flipped up into it)
+  const snap = snapshot(ctx.canvas, b.x0 - 10, b.y0 - 10, b.x1 + 10, Math.max(b.y1, by) + 10 + (mirror > 0 ? b.h * 1.9 : 0));
 
   ctx.save();
   path(); ctx.clip();
@@ -125,7 +129,7 @@ export function jellyBody(ctx, pts, o) {
   const through = (k, lift = 0) => {
     ctx.save();
     ctx.translate(cx, cy + lift); ctx.scale(k, k * 0.97); ctx.translate(-cx, -cy);
-    ctx.drawImage(snap, 0, 0);
+    ctx.drawImage(snap.c, snap.x, snap.y);
     ctx.restore();
   };
   ctx.filter = 'blur(0.7px)';
@@ -155,7 +159,7 @@ export function jellyBody(ctx, pts, o) {
     ctx.globalAlpha = mirror * (o.reflectA ?? 0.45);
     ctx.translate(0, by); ctx.scale(1, -0.55); ctx.translate(0, -by);
     ctx.filter = 'blur(1.5px)';
-    ctx.drawImage(snap, 0, 0);
+    ctx.drawImage(snap.c, snap.x, snap.y);
     ctx.restore();
     ctx.filter = 'none';
     ctx.globalAlpha = 1;
@@ -274,19 +278,21 @@ export function jellyBody(ctx, pts, o) {
 
 /** A soap bubble: a thin ring, almost no fill, a window of light. */
 export function bubble(ctx, x, y, r, o = {}) {
+  const A = o.a ?? 1;
+  if (A < 0.02 || r < 0.5) return;
   ctx.save();
-  ctx.globalAlpha = o.fillA ?? 0.14;
+  ctx.globalAlpha = A * (o.fillA ?? 0.14);
   ctx.fillStyle = '#ffffff';
   ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
-  ctx.globalAlpha = o.ringA ?? 0.75;
+  ctx.globalAlpha = A * (o.ringA ?? 0.75);
   ctx.strokeStyle = o.ring ?? '#ffffff';
   ctx.lineWidth = Math.max(1, r * 0.13);
   ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
-  ctx.globalAlpha = 0.35;
+  ctx.globalAlpha = A * 0.35;
   ctx.strokeStyle = o.shade ?? '#7fb0d8';
   ctx.lineWidth = Math.max(0.8, r * 0.09);
   ctx.beginPath(); ctx.arc(x, y, r * 0.98, 0.2, 1.5); ctx.stroke();
-  ctx.globalAlpha = 0.95;
+  ctx.globalAlpha = A * 0.95;
   ctx.strokeStyle = '#ffffff';
   ctx.lineCap = 'round';
   ctx.lineWidth = Math.max(1, r * 0.16);

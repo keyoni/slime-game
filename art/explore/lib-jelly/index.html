@@ -4,6 +4,14 @@
 <style>body { margin: 0; background: #2a2622; } canvas { display: block; }</style>
 <canvas id="c" width="1600" height="900"></canvas>
 <script type="module">
-  import { draw } from './scene.js';
-  draw(document.getElementById('c')).then(() => { window.__done = true; }, (e) => { window.__error = String(e && e.stack || e); });
+  // ?t=1.6 shows one moment; ?play loops it live; window.frame(t) draws a moment and returns the time it took (ms)
+  import { makeScene, STILL, T } from './scene.js';
+  try {
+    const canvas = document.getElementById('c'), q = new URLSearchParams(location.search);
+    const scene = makeScene(canvas), ctx = canvas.getContext('2d');
+    window.frame = (t) => { const t0 = performance.now(); scene.draw(t); ctx.getImageData(0, 0, 1, 1); return performance.now() - t0; };
+    window.frame(q.has('t') ? +q.get('t') : STILL);
+    if (q.has('play')) { const go = (ms) => { scene.draw((ms / 1000) % T); requestAnimationFrame(go); }; requestAnimationFrame(go); }
+    window.__done = true;
+  } catch (e) { window.__error = String(e && e.stack || e); }
 </script>

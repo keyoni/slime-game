@@ -65,7 +65,7 @@ export const SLIMES = {
 
   // warm coral: round and plump, lit from inside by the ember it keeps
   kiln: {
-    at: [768, 596],
+    at: [756, 596],
     body: { name: 'kiln', palette: { body: '#ffc9b8' }, body: { plan: 'blob', w: 300, h: 222, top: 0.52, skirt: 'flat', wobble: 0.5, fill: 'body' }, parts: [{ body: true }] },
     pose: { body: { lean: 12, curl: 0.4, sag: 0.2 } },
     ember: [26, -96],

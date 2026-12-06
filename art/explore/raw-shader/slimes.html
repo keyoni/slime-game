@@ -6,7 +6,8 @@
   floor, the crockery and the wall are procedural and are sampled again at a
   position shifted by that normal (the refraction). Tone is stepped softly so it
   reads as illustration, not as a glass render.
-  ?ss=2 renders at twice the size and scales down (the anti-aliasing).
+  Motion: one time uniform (uT, seconds). Every frame is a pure function of it and the
+  clip loops every 8 s, so any moment can be drawn alone. Opened in a browser it plays live.
 -->
 <html>
 <head>
@@ -24,6 +25,11 @@
 <script id="fs" type="x-shader/x-fragment">
 precision highp float;
 uniform vec2 uRes;
+uniform float uT;                    // seconds. Every frame is a pure function of it; the clip loops every LOOP
+const float LOOP = 8.0;
+const float TAU = 6.2831853;
+float gPup;                          // the pup's field, left behind by fields()
+float gBehind;                       // 1 where Scrub is behind this pixel (the pup hops in front of it)
 
 const vec2 cS = vec2(0.47, 0.405);   // Scrub
 const vec2 cT = vec2(0.905, 0.243);  // Tack
@@ -58,44 +64,155 @@ float sdVesica(vec2 p, float r, float d){
 }
 vec2 rot(vec2 p, float a){ float c = cos(a), s = sin(a); return vec2(c*p.x+s*p.y, -s*p.x+c*p.y); }
 
-// ---------------------------------------------------------------- the four bodies
+// ---------------------------------------------------------------- motion: all of it a function of time
+float cyc(float t, float k, float ph){ return sin(TAU*(k*t/LOOP + ph)); }   // k whole turns per loop, so it closes
+float since(float t, float t0){ return mod(t - t0 + LOOP*4.0, LOOP); }     // seconds since an event, wrapped into the loop
+float ease(float x){ x = clamp(x, 0.0, 1.0); return x*x*(3.0-2.0*x); }
+float ring(float tau, float f, float damp){ return exp(-damp*tau)*cos(TAU*f*tau); }   // a settle that starts at 1
+float wob(float tau, float f, float damp){ return exp(-damp*tau)*sin(TAU*f*tau); }    // a settle that starts at 0
+
+// Kiln leans back, leans into Tin, holds, lets go and rings
+float pressAt(float t){
+  float tau = since(t, 3.0), rel = tau - 1.1;
+  return rel < 0.0 ? ease((tau-0.3)/0.6) - 0.22*sin(3.14159*clamp(tau/0.4, 0.0, 1.0)) : ring(rel, 1.5, 2.6);
+}
+// each body at rest: (lean, swell), at its material's own tempo
+vec2 moveS(float t){                                                  // Scrub: light and quick
+  float k = wob(since(t, 1.5), 2.6, 3.0);                             // the pup lands beside it
+  return vec2(0.030*cyc(t,10.0,0.0) + 0.014*cyc(t,7.0,0.3) + 0.03*k, 0.026*cyc(t,10.0,0.27) + 0.012*cyc(t,13.0,0.1) - 0.035*k);
+}
+vec2 moveT(float t){                                                  // Tack: slow and stretchy
+  return vec2(0.07*cyc(t,3.0,0.1) + 0.02*cyc(t,5.0,0.4), 0.06*cyc(t,3.0,0.36) + 0.02*cyc(t,6.0,0.0));
+}
+vec2 moveK(float t){                                                  // Kiln: very slow
+  float P = pressAt(t);
+  return vec2(0.03*cyc(t,2.0,0.2) + 0.24*P, 0.04*cyc(t,2.0,0.5) + 0.012*cyc(t,3.0,0.1) + 0.05*P);
+}
+vec2 moveN(float t){                                                  // Tin: tight, fast, small
+  float P = pressAt(t-0.07);
+  return vec2(0.010*cyc(t,17.0,0.0) + 0.05*wob(since(t, 4.1), 5.0, 3.5),
+              0.012*cyc(t,19.0,0.2) + 0.006*cyc(t,23.0,0.6) + 0.10*P + 0.05*wob(since(t, 1.95), 4.0, 3.5));
+}
+float domeM(vec2 q, float a, float H, float b, vec2 mv){
+  q.x -= mv.x*max(q.y, 0.0);                                          // the base stays put, the top leans
+  float s = 1.0+mv.y, w = inversesqrt(s);                             // taller means narrower
+  return sdDome(q, a*w, H*s, b*w);
+}
+
+// the pup: crouch, spring, arc, land flat, ring, settle; there at 0.9 s and back at 5.0 s
+const vec2 PA = vec2(0.20, 0.215), PB = vec2(0.56, 0.235);
+const float HOPD = 0.6, HOPH = 0.17;
+void pupState(float t, out vec2 pos, out vec2 gnd, out vec2 from, out float air, out float sq, out float ang, out float st, out float tau){
+  float s1 = since(t, 0.5), s2 = since(t, 4.6);
+  vec2 to = PB; from = PA; tau = s1;
+  if(s2 < s1){ from = PB; to = PA; tau = s2; }
+  float c = clamp(tau/0.4, 0.0, 1.0);
+  float crouch = mix(-0.38*ease(c/0.7), 0.30, ease((c-0.7)/0.3));
+  float u = clamp((tau-0.4)/HOPD, 0.0, 1.0);
+  float tl = tau - 0.4 - HOPD;
+  gnd = mix(from, to, u);
+  pos = gnd + vec2(0.0, HOPH*4.0*u*(1.0-u));
+  air = ease((tau-0.4)/0.07)*(1.0 - ease((tl+0.05)/0.07));
+  vec2 v = vec2((to.x-from.x)/HOPD, (to.y-from.y)/HOPD + HOPH*4.0*(1.0-2.0*u)/HOPD);
+  ang = -atan(v.x/(abs(v.y) < 1e-3 ? 1e-3 : v.y));
+  st = 0.56*dot(v,v)/1.6;
+  sq = tl > 0.0 ? -0.55*wob(tl, 2.3, 3.0) : (tau < 0.4 ? crouch : 0.30*(1.0-u));
+  sq += (1.0-air)*0.03*cyc(t, 12.0, 0.4);
+}
+float pupField(vec2 p, float t){
+  vec2 pos, gnd, from; float air, sq, ang, st, tau;
+  pupState(t, pos, gnd, from, air, sq, ang, st, tau);
+  float s = 1.0+sq, w = inversesqrt(s), r = 0.058;
+  vec2 q = rot(p-(pos+vec2(0.0, air*0.075)), ang*air);
+  float A = mix(0.075*w, r*inversesqrt(1.0+st), air);
+  float T = mix(0.078*s, r*(1.0+st), air);
+  float B = mix(0.027*w, r*(1.0+st), air);
+  float d = sdEll(q, vec2(A, q.y > 0.0 ? T : B));
+  float k = 1.0 - ease((tau-0.4)/0.3);                                // the foot it leaves: a neck that thins and snaps
+  if(tau > 0.4 && k > 0.02) d = smin(d, sdDome(p-from, 0.045*k, 0.012*k, 0.014*k), 0.09*k);
+  float tl = tau - 0.4 - HOPD;
+  if(tl > 0.0 && tl < 0.3){                                           // two drops thrown up where it lands
+    float rr = 0.012*sqrt(sin(3.14159*tl/0.3));
+    float y = 0.01 + 0.5*tl - 1.67*tl*tl;
+    d = smin(d, length(p-(gnd+vec2(0.07+0.22*tl, y)))-rr, 0.025);
+    d = smin(d, length(p-(gnd+vec2(-0.07-0.19*tl, y*0.8)))-rr*0.8, 0.025);
+  }
+  return d;
+}
+
+// a drip: a bead swells at the hem, sinks on a thinning strand, the neck closes, the bead falls, the stub draws back
+float drip(vec2 p, float x, float yTop, float yEnd, float rB, float ph, float period){
+  float g = ease(ph/0.62);
+  float yb = mix(yTop, yEnd, g);
+  float rb = rB*mix(0.5, 1.0, g);
+  float pin = clamp((ph-0.60)/0.10, 0.0, 1.0);
+  float gone = clamp((ph-0.70)/0.14, 0.0, 1.0);
+  float rBot = mix(0.010, 0.0048, g) - 0.0085*pin - 0.25*gone*gone;
+  vec2 a = vec2(x, yTop), b = vec2(x, yb-0.3*rb);
+  vec2 pa = p-a, ba = b-a;
+  float h = clamp(dot(pa,ba)/max(dot(ba,ba), 1e-6), 0.0, 1.0);
+  float strand = length(pa-ba*h) - mix(0.011, rBot, h);
+  float tf = max(ph-0.70, 0.0)*period, lng = min(tf*4.0, 1.0);
+  float bulb = sdEll(p-vec2(x, yb-0.10*tf-1.0*tf*tf), vec2(rb*(1.0-0.12*lng), rb*(1.0+0.18*lng)));
+  float d = smin(strand, bulb, 0.035*(1.0-pin)+0.004);
+  float nb = 0.5*rB*ease((ph-0.86)/0.14);                             // the next bead
+  if(nb > 0.0005) d = min(d, length(p-a)-nb);
+  return d;
+}
+
+// Tin's beads: (position, size). The big one rolls in and is swallowed; the squeeze sheds both again;
+// the small one rolls into the big one
+vec3 bead1(float t){
+  vec2 R1 = vec2(1.732,0.345), E = cN + vec2(0.15,0.0);
+  float xin = clamp((t-1.0)/0.9, 0.0, 1.0), xout = clamp((t-3.75)/1.2, 0.0, 1.0);
+  vec2 pos = t < 3.0 ? mix(R1, E, xin*xin) : mix(E, R1, 1.0-(1.0-xout)*(1.0-xout));
+  float sc = t < 3.0 ? 1.12*(1.0-ease((t-1.8)/0.4)) : ease((t-3.75)/0.3)*(1.0+0.12*ease((t-6.6)/0.3));
+  return vec3(pos, sc);
+}
+vec3 bead2(float t){
+  vec2 R2 = vec2(1.757,0.312), R1 = vec2(1.732,0.345), E = cN + vec2(0.15,0.0);
+  float xout = clamp((t-3.9)/1.1, 0.0, 1.0), xin = clamp((t-6.0)/0.65, 0.0, 1.0);
+  vec2 pos = t < 5.5 ? mix(E, R2, 1.0-(1.0-xout)*(1.0-xout)) : mix(R2, R1, xin*xin);
+  float sc = t < 5.5 ? ease((t-3.9)/0.3) : 1.0-ease((t-6.5)/0.3);
+  return vec3(pos, sc);
+}
+
+// ---------------------------------------------------------------- the bodies
 vec4 fields(vec2 p){
-  float w = (fbm(p*9.0)-0.5)*0.0065 + (noise(p*38.0)-0.5)*0.0014;   // the uneven hand
-  // Scrub: a tall dome, an arm lying over the cloth, a bulge where the cup's handle pushes out
-  float s = sdDome(p-cS, 0.235, 0.255, 0.068);
-  s = smin(s, sdEll(p-(cS+vec2(-0.215,-0.04)), vec2(0.085,0.04)), 0.07);
-  s = smin(s, sdEll(p-(cS+vec2(0.185,0.03)), vec2(0.07,0.065)), 0.09);
-  vec2 pc = vec2(0.452,0.272), pd = vec2(0.8,0.6);                    // a pup mid-hop, stretched along its leap
-  vec2 pq = rot(p-pc, -0.927);
-  float pup = sdEll(pq, vec2(0.034, pq.y > 0.0 ? 0.046 : 0.05));
-  pup = smin(pup, length(p-(pc-pd*0.056))-0.012, 0.035);
-  pup = smin(pup, length(p-(pc-pd*0.078))-0.0045, 0.02);
-  s = min(s, pup);
-  s = min(s, length(p-(pc-pd*0.103))-0.0065);                         // drops strung out behind it
-  s = min(s, length(p-(pc-pd*0.124)-vec2(0.0,-0.004))-0.004);
-  s = min(s, sdDome(p-vec2(0.332,0.196), 0.026, 0.008, 0.009));       // the wet spot it sprang from
-  // Tack: low, spread, running over the edge in a sheet and three drips
-  float t = sdDome(p-cT, 0.205, 0.165, 0.078);
-  // a sagging hem over the lip, then strands with a bead at the end
-  float hem = min(sdEll(p-vec2(0.812,0.158), vec2(0.04,0.034)), min(sdEll(p-vec2(0.905,0.15), vec2(0.045,0.036)), sdEll(p-vec2(0.985,0.166), vec2(0.03,0.026))));
+  float w = (fbm(p*9.0)-0.5)*0.0065 + (noise(p*38.0)-0.5)*0.0014;   // the uneven hand, fixed to the page
+  // Scrub: a tall dome, an arm wiping the cloth, a bulge where the cup's handle pushes out
+  vec2 mS = moveS(uT);
+  float s = domeM(p-cS, 0.235, 0.255, 0.068, mS);
+  float wipe = 0.02*cyc(uT, 4.0, 0.0);
+  s = smin(s, sdEll(p-(cS+vec2(-0.215+wipe,-0.04)), vec2(0.085-0.3*wipe, 0.04+0.2*wipe)), 0.07);
+  s = smin(s, sdEll(p-(cS+vec2(0.185,0.03)), vec2(0.07, 0.065*(1.0+mS.y))), 0.09);
+  gPup = pupField(p, uT) + w;
+  // Tack: low, spread, a sagging hem over the lip, strands with a bead at the end
+  float t = domeM(p-cT, 0.205, 0.165, 0.078, moveT(uT));
+  float ph1 = fract(uT/LOOP + 0.52), ph2 = fract(uT/4.0 + 0.05);
+  float sag1 = 0.007*wob(max(ph1-0.70, 0.0)*8.0, 2.2, 3.0), sag2 = 0.007*wob(max(ph2-0.70, 0.0)*4.0, 2.2, 3.0);
+  float hem = min(sdEll(p-vec2(0.812,0.158+sag1), vec2(0.04,0.034)), min(sdEll(p-vec2(0.905,0.15+sag2), vec2(0.045,0.036)), sdEll(p-vec2(0.985,0.166), vec2(0.03,0.026))));
   t = smin(t, hem, 0.045);
-  float d1 = smin(sdSeg(p, vec2(0.812,0.15), vec2(0.812,0.07))-0.0085, length(p-vec2(0.812,0.058))-0.026, 0.045);
-  float d2 = smin(sdSeg(p, vec2(0.908,0.14), vec2(0.908,0.105))-0.011, length(p-vec2(0.908,0.097))-0.022, 0.04);
-  float d3 = smin(sdSeg(p, vec2(0.985,0.16), vec2(0.985,0.135))-0.008, length(p-vec2(0.985,0.131))-0.015, 0.03);
+  float d1 = drip(p, 0.812, 0.142, 0.075, 0.026, ph1, 8.0);
+  float d2 = drip(p, 0.908, 0.135, 0.100, 0.023, ph2, 4.0);
+  float sw = 0.5+0.5*cyc(uT, 2.0, 0.3);
+  float d3 = smin(sdSeg(p, vec2(0.985,0.16), vec2(0.985,0.14-0.012*sw))-0.008, length(p-vec2(0.985,0.136-0.014*sw))-(0.013+0.003*sw), 0.03);
   t = smin(t, min(d1, min(d2, d3)), 0.04);
-  t = min(t, sdEll(p-vec2(0.908,0.034), vec2(0.010,0.016)));          // a bead that let go
-  // Kiln and Tin pressed together: each stops at a shared membrane, with rounded lips
-  float k = sdDome(p-cK, 0.19, 0.245, 0.062);
-  k = smin(k, sdEll(p-(cK+vec2(0.11,0.10)), vec2(0.085,0.10)), 0.11);   // both shoulders push up beside the seam
-  // Tin: heavy, so a low pillow with thick round ends; it does not give, Kiln dents around its end
-  float n = sdDome(p-cN, 0.215, 0.107, 0.064);
-  n = smin(n, sdEll(p-(cN+vec2(-0.135,0.03)), vec2(0.072,0.078)), 0.09);
-  n = smin(n, sdEll(p-(cN+vec2(0.13,0.028)), vec2(0.07,0.07)), 0.09);
+  // Kiln leans into Tin: Tin does not give, Kiln dents around its end and both swell
+  float P = pressAt(uT);
+  vec2 kc = cK + vec2(0.035*P, 0.0);
+  float k = domeM(p-kc, 0.19, 0.245, 0.062, moveK(uT));
+  k = smin(k, sdEll(p-(kc+vec2(0.11+0.02*P, 0.10+0.015*P)), vec2(0.085,0.10)*(1.0+0.12*P)), 0.11);
+  vec2 mN = moveN(uT);
+  vec2 nc = cN + vec2(0.016*pressAt(uT-0.07), 0.0);
+  float n = domeM(p-nc, 0.215, 0.107, 0.064, mN);
+  n = smin(n, sdEll(p-(nc+vec2(-0.135,0.03)), vec2(0.072, 0.078*(1.0+1.2*mN.y))), 0.09);
+  n = smin(n, sdEll(p-(nc+vec2(0.13,0.028)), vec2(0.07, 0.07*(1.0+1.2*mN.y))), 0.09);
   float k2 = smax(k, 0.0018-n, 0.06);
   float n2 = n;
-  // quicksilver sheds beads
-  n2 = min(n2, sdDome(p-vec2(1.722,0.352), 0.027, 0.024, 0.012));
-  n2 = min(n2, sdDome(p-vec2(1.752,0.318), 0.015, 0.014, 0.007));
+  vec3 b1 = bead1(uT), b2 = bead2(uT);                                // quicksilver beads neck into it and out of it
+  if(b1.z > 0.04) n2 = smin(n2, sdDome(p-b1.xy, 0.027*b1.z, 0.024*b1.z, 0.012*b1.z), 0.035);
+  if(b2.z > 0.04) n2 = smin(n2, sdDome(p-b2.xy, 0.015*b2.z, 0.014*b2.z, 0.007*b2.z), 0.022);
   return vec4(s, t, k2, n2) + w;
 }
 
@@ -165,8 +282,9 @@ vec3 bgBase(vec2 p){
 
   if(p.y > EDGE && p.y < WALL){
     // Kiln's light on the boards
-    vec2 gq = (p - vec2(cK.x, cK.y-0.02))/vec2(1.0, 0.48);
+    vec2 gq = (p - vec2(cK.x+0.035*pressAt(uT), cK.y-0.02))/vec2(1.0, 0.48);
     float gl = exp(-dot(gq,gq)/0.085);
+    gl *= 1.0 + 0.16*(0.7*cyc(uT,4.0,0.0) + 0.3*cyc(uT,11.0,0.3));
     float gs = 0.55*smoothstep(0.12, 0.22, gl) + 0.45*smoothstep(0.5, 0.6, gl);
     col = mix(col, col*vec3(1.07,0.97,0.86) + vec3(0.085,0.035,0.0), gs);
 
@@ -261,7 +379,10 @@ vec3 shade(vec3 col, vec2 p, float d, vec2 g, int kind){
   if(kind == 0){ tB = vec3(0.70,0.875,0.99); tD = vec3(0.43,0.63,0.88); tL = vec3(0.95,0.985,1.0); R = 0.13; refr = 0.024; milk = 0.46; c = cS; }
   else if(kind == 1){ tB = vec3(0.995,0.79,0.40); tD = vec3(0.83,0.49,0.17); tL = vec3(1.0,0.95,0.68); R = 0.085; refr = 0.045; milk = 0.14; c = cT; }
   else if(kind == 2){ tB = vec3(0.985,0.65,0.56); tD = vec3(0.85,0.40,0.38); tL = vec3(1.0,0.89,0.76); R = 0.13; refr = 0.03; milk = 0.40; c = cK; }
-  else { tB = vec3(0.78,0.81,0.88); tD = vec3(0.45,0.49,0.63); tL = vec3(0.97,0.98,1.0); R = 0.07; refr = 0.02; milk = 0.9; c = cN; }
+  else if(kind == 3){ tB = vec3(0.78,0.81,0.88); tD = vec3(0.45,0.49,0.63); tL = vec3(0.97,0.98,1.0); R = 0.07; refr = 0.02; milk = 0.9; c = cN; }
+  else { tB = vec3(0.985,0.65,0.56); tD = vec3(0.85,0.40,0.38); tL = vec3(1.0,0.89,0.76); R = 0.062; refr = 0.02; milk = 0.44; c = PA; }   // the pup: a small Kiln
+  vec2 pPos, pGnd, pFrom; float pAir, pSq, pAng, pSt, pTau;
+  if(kind == 4){ pupState(uT-0.035, pPos, pGnd, pFrom, pAir, pSq, pAng, pSt, pTau); c = pPos + vec2(0.0, pAir*0.075); }
 
   float t = clamp(-d/R, 0.0, 1.0);
   float h = sqrt(1.0-(1.0-t)*(1.0-t));                               // fake thickness
@@ -269,6 +390,7 @@ vec3 shade(vec3 col, vec2 p, float d, vec2 g, int kind){
   vec3 n = normalize(vec3(gn*(1.0-t), 0.12+h));                      // fake normal
   if(kind == 1) refr *= mix(0.25, 1.0, smoothstep(EDGE-0.02, EDGE+0.06, p.y));   // a hanging drip has the counter face right behind it
   vec3 under = bgBase(p - n.xy*refr*smoothstep(0.0, 0.12, t));        // the world seen through it
+  if(kind == 4) under = mix(under, col, gBehind);
   float rim = smoothstep(0.25, 0.18, t);
   float rim2 = smoothstep(0.08, 0.055, t);
   float back = dot(gn, normalize(vec2(0.6,-0.8)));
@@ -288,7 +410,8 @@ vec3 shade(vec3 col, vec2 p, float d, vec2 g, int kind){
     m = mix(m, vec3(1.0,0.72,0.58), 0.75*kg);                         // Kiln's ember in its side
     sl = mix(m, under*tB, 0.08);
     // the swallowed nut, half sunk in a dimple
-    vec2 nc = cN + vec2(-0.005, 0.03);
+    vec2 mNl = moveN(uT-0.08);
+    vec2 nc = cN + vec2(-0.005 + 0.016*pressAt(uT-0.2) + 0.03*mNl.x, 0.03 + 0.06*mNl.y);
     vec2 q = (p-nc)/vec2(1.0, 0.62);
     float dim = sdEll(p-nc-vec2(0.0,-0.008), vec2(0.058,0.03));
     sl = mix(sl, vec3(0.55,0.59,0.72), smoothstep(0.004, -0.004, dim)*0.75);
@@ -313,28 +436,44 @@ vec3 shade(vec3 col, vec2 p, float d, vec2 g, int kind){
     vec3 bc = mix(tB, tD, 0.22*rim+0.38*rim2);
     sl = mix(c1, bc, mA);
     float pool = smoothstep(c.y+0.07, c.y-0.045, p.y + (fbm(p*7.0+2.0)-0.5)*0.03);
-    sl = mix(sl, sl*mix(vec3(1.0), tD, 0.35) + tD*0.04, 0.5*pool*(kind == 2 ? 0.5 : 1.0));   // colour settles toward the base
+    sl = mix(sl, sl*mix(vec3(1.0), tD, 0.35) + tD*0.04, 0.5*pool*(kind == 2 || kind == 4 ? 0.5 : 1.0));   // colour settles toward the base
 
     if(kind == 0){
       // the core: a sliver of soap
-      vec2 q = rot(p-(cS+vec2(-0.105,0.125)), 0.5);
+      vec2 mSl = moveS(uT-0.14);                                       // the core hears about a move late
+      vec2 soap = cS + vec2(-0.105 + 0.125*1.5*mSl.x, 0.125*(1.0+1.4*mSl.y));
+      vec2 q = rot(p-soap, 0.5 + 0.14*cyc(uT, 2.0, 0.1));
       float cd = sdBox(q, vec2(0.021,0.013))-0.009;
       vec3 cc = mix(vec3(0.45,0.60,0.90), vec3(0.62,0.76,0.97), smoothstep(-0.002, 0.004, q.y+q.x*0.3));
       cc = mix(cc, vec3(0.34,0.47,0.80), smoothstep(0.004, 0.0016, -cd)*0.8);
       cc = mix(cc, vec3(0.90,0.95,1.0), smoothstep(0.003, 0.001, abs(sdBox(q, vec2(0.012,0.005))-0.003))*0.6);
       sl = mix(sl, cc, smoothstep(0.0012, -0.0012, cd)*0.92);
       // bubbles rising through the body
+      vec2 mS0 = moveS(uT);
       for(int i=0;i<18;i++){
         float fi = float(i);
-        vec2 bp = cS + vec2((hash1(fi*1.31+0.2)-0.5)*0.40, 0.0+hash1(fi*2.17+4.0)*0.215);
-        float br = 0.005+0.017*pow(hash1(fi*3.7+1.0), 2.0);
-        if(sdDome(bp-cS, 0.235, 0.255, 0.068) < -(br+0.022) && length(bp-(cS+vec2(-0.105,0.125))) > 0.05)
-          sl = bubble(sl, p, bp, br, vec3(0.50,0.68,0.92), 0.14);
+        float kk = 1.0 + floor(hash1(fi*7.7+0.3)*2.0);                 // one or two trips up per loop
+        float ph = fract(hash1(fi*2.17+4.0) + kk*uT/LOOP);
+        vec2 bp = cS + vec2((hash1(fi*1.31+0.2)-0.5)*0.40 + 0.01*sin(TAU*(3.0*ph+hash1(fi*0.7))), -0.03+ph*0.29);
+        float br0 = 0.005+0.017*pow(hash1(fi*3.7+1.0), 2.0);
+        float depth = -domeM(bp-cS, 0.235, 0.255, 0.068, mS0);
+        float br = br0*smoothstep(br0+0.008, br0+0.035, depth)*smoothstep(0.03, 0.055, length(bp-soap));
+        if(br > 0.0012) sl = bubble(sl, p, bp, br, vec3(0.50,0.68,0.92), 0.14);
       }
+    }
+    if(kind == 4){
+      // the pup's core: a spark of ember that trails its body and catches up
+      vec2 pc = c + vec2(0.0, mix(0.03*(1.0+pSq), 0.0, pAir));
+      float cd = length(p-pc) - 0.011*(1.0+0.1*cyc(uT, 9.0, 0.0));
+      sl = mix(sl, vec3(1.0,0.88,0.62), 0.55*smoothstep(0.04, 0.012, cd));
+      vec3 cc = mix(vec3(1.0,0.70,0.36), vec3(1.0,0.95,0.72), smoothstep(0.004, 0.007, -cd));
+      cc = mix(cc, vec3(0.84,0.40,0.30), smoothstep(0.003, 0.0012, -cd)*0.8);
+      sl = mix(sl, cc, smoothstep(0.0012, -0.0012, cd));
     }
     if(kind == 1){
       // a leaf caught in the sap, and the core: a seed
-      vec2 q = rot(p-(cT+vec2(-0.085,0.062)), 0.95);
+      vec2 mTl = moveT(uT-0.45);
+      vec2 q = rot(p-(cT+vec2(-0.085+0.062*1.6*mTl.x, 0.062*(1.0+1.5*mTl.y))), 0.95+0.12*cyc(uT, 3.0, 0.6));
       float ld = sdVesica(q, 0.062, 0.046);
       vec3 lc = mix(vec3(0.66,0.62,0.24), vec3(0.76,0.70,0.28), step(0.0, q.x));
       lc = mix(lc, vec3(0.50,0.44,0.16), smoothstep(0.0022, 0.0008, abs(q.x))*0.8);
@@ -342,7 +481,8 @@ vec3 shade(vec3 col, vec2 p, float d, vec2 g, int kind){
       sl = mix(sl, lc, smoothstep(0.0012, -0.0012, ld)*0.88);
       float st = sdSeg(q, vec2(0.0,-0.04), vec2(0.004,-0.058))-0.0018;
       sl = mix(sl, vec3(0.50,0.44,0.16), smoothstep(0.0012, -0.0012, st)*0.8);
-      vec2 q3 = rot(p-(cT+vec2(0.062,0.058)), -0.5);
+      vec2 mTs = moveT(uT-0.7);
+      vec2 q3 = rot(p-(cT+vec2(0.062+0.058*1.8*mTs.x, 0.058*(1.0+1.8*mTs.y))), -0.5-0.15*cyc(uT, 3.0, 0.2));
       q3.x *= 1.0 + q3.y*14.0;
       float sd = sdEll(q3, vec2(0.017,0.026));
       vec3 sc = mix(vec3(0.56,0.30,0.14), vec3(0.72,0.44,0.20), smoothstep(-0.004, 0.004, -q3.x+q3.y*0.3));
@@ -352,23 +492,26 @@ vec3 shade(vec3 col, vec2 p, float d, vec2 g, int kind){
     }
     if(kind == 2){
       // the ember: light from inside, in two soft steps
-      vec2 ec = cK + vec2(-0.012, 0.105);
-      float gd = length(p-ec) + (fbm(p*11.0+5.0)-0.5)*0.03;
+      vec2 mKl = moveK(uT-0.3);
+      vec2 ec = cK + vec2(-0.012 + 0.035*pressAt(uT-0.3) + 0.105*1.3*mKl.x, 0.105*(1.0+1.3*mKl.y));
+      float pl = 0.7*cyc(uT,4.0,0.0) + 0.3*cyc(uT,11.0,0.3);          // the ember breathes
+      float gd = length(p-ec)/(1.0+0.10*pl) + (fbm(p*11.0+5.0)-0.5)*0.03;
       sl = mix(sl, mix(sl, vec3(1.0,0.78,0.58), 0.55), smoothstep(0.165, 0.15, gd));
       sl = mix(sl, mix(sl, vec3(1.0,0.89,0.64), 0.7), smoothstep(0.092, 0.08, gd));
       vec2 q = p-ec;
-      float ed = length(q*vec2(1.0,1.15)) - 0.039 - (noise(q*50.0+3.0)-0.5)*0.016;
+      float ed = length(q*vec2(1.0,1.15)) - 0.039*(1.0+0.07*pl) - (noise(q*50.0+3.0)-0.5)*0.016;
       sl = mix(sl, vec3(1.0,0.95,0.74), smoothstep(0.02, 0.0, ed)*0.8);
       vec3 em = vec3(1.0,0.70,0.36);
       float cr = fbm(q*42.0+8.0);
-      em = mix(em, vec3(1.0,0.95,0.72), smoothstep(0.016, 0.022, -ed + (cr-0.5)*0.02));
+      em = mix(em, vec3(1.0,0.95,0.72), smoothstep(0.016, 0.022, -ed + (cr-0.5)*0.02 + 0.006*pl));
       em = mix(em, vec3(0.86,0.40,0.30), smoothstep(0.50, 0.53, cr)*smoothstep(0.02, 0.008, -ed));
       em = mix(em, vec3(0.80,0.36,0.30), smoothstep(0.0035, 0.0014, -ed)*0.8);
       sl = mix(sl, em, smoothstep(0.0012, -0.0012, ed));
       for(int i=0;i<6;i++){                                           // sparks drifting up
         float fi = float(i);
-        vec2 sp = ec + vec2((hash1(fi*1.9+2.0)-0.5)*0.13, 0.045+hash1(fi*3.3+1.0)*0.085);
-        float sr = 0.0028+0.003*hash1(fi*5.1);
+        float ph = fract(hash1(fi*3.3+1.0) + (1.0+mod(fi,2.0))*uT/LOOP);
+        vec2 sp = ec + vec2((hash1(fi*1.9+2.0)-0.5)*0.12 + 0.01*sin(TAU*(2.0*ph+hash1(fi))), 0.035+ph*0.115);
+        float sr = (0.0028+0.003*hash1(fi*5.1))*sin(3.14159*ph);
         sl = mix(sl, vec3(1.0,0.95,0.72), smoothstep(sr+0.0012, sr-0.0012, length(p-sp)));
       }
     }
@@ -386,7 +529,7 @@ vec3 shade(vec3 col, vec2 p, float d, vec2 g, int kind){
   sl = mix(sl, vec3(1.0), smoothstep(0.988, 0.992, dot(n, normalize(vec3(-0.70, 0.28, 0.66))))*0.9);
   // a thin soft contour in the body's own deep colour, heavier away from the light
   float lw = 0.0034*(1.0+0.45*back)*(0.7+0.6*noise(p*26.0));
-  vec3 lc = kind == 2 ? mix(tD, vec3(0.93,0.50,0.40), 0.4) : tD;
+  vec3 lc = (kind == 2 || kind == 4) ? mix(tD, vec3(0.93,0.50,0.40), 0.4) : tD;
   sl = mix(sl, lc, smoothstep(lw, lw*0.45, -d)*0.82);
   return mix(col, sl, smoothstep(0.0011, -0.0011, d));
 }
@@ -404,19 +547,25 @@ vec3 castShadow(vec3 col, vec2 p, vec2 c, vec2 r, float H, vec3 tint, vec3 light
 void main(){
   vec2 p = gl_FragCoord.xy/uRes.y;
   vec3 col = bgBase(p);
-  vec4 F = fields(p);
+  vec4 F = fields(p); float Pu = gPup;
   float e = 0.002;
-  vec4 Fx = fields(p+vec2(e,0.0)), Fy = fields(p+vec2(0.0,e));
+  vec4 Fx = fields(p+vec2(e,0.0)); float Pux = gPup;
+  vec4 Fy = fields(p+vec2(0.0,e)); float Puy = gPup;
+  float P = pressAt(uT);
+  vec3 b1 = bead1(uT), b2 = bead2(uT);
+  vec2 pPos, pGnd, pFrom; float pAir, pSq, pAng, pSt, pTau;
+  pupState(uT, pPos, pGnd, pFrom, pAir, pSq, pAng, pSt, pTau);
 
   if(p.y > EDGE){
     col = castShadow(col, p, cS, vec2(0.235,0.068), 0.255, vec3(0.74,0.80,0.93), vec3(0.10,0.13,0.15), 0.62, 1.0);
     col = castShadow(col, p, cS+vec2(-0.215,-0.04), vec2(0.085,0.04), 0.03, vec3(0.74,0.80,0.93), vec3(0.0), 0.5, 0.0);
-    col *= mix(vec3(1.0), vec3(0.74,0.80,0.93), 0.5*smoothstep(0.014, -0.01, sdEll(p-vec2(0.468,0.203), vec2(0.045,0.013))));   // the pup's shadow, down on the boards
+    float hg = (pPos.y-pGnd.y)/HOPH + 0.25*pAir, sw = inversesqrt(1.0+pSq)*(1.0-0.3*hg);   // the pup's shadow: smaller and fainter the higher it is
+    col *= mix(vec3(1.0), vec3(0.93,0.78,0.72), (0.6-0.28*hg)*smoothstep(0.016, -0.012, sdEll(p-pGnd-vec2(0.014+0.07*hg, -0.008-0.012*hg), vec2(0.078*sw, 0.028*sw))));
     col = castShadow(col, p, cT, vec2(0.205,0.07), 0.165, vec3(0.93,0.74,0.52), vec3(0.16,0.12,0.02), 0.6, 1.0);
-    col = castShadow(col, p, cK, vec2(0.19,0.062), 0.2, vec3(0.95,0.80,0.74), vec3(0.14,0.08,0.03), 0.4, 1.0);
-    col = castShadow(col, p, cN, vec2(0.22,0.066), 0.118, vec3(0.66,0.64,0.76), vec3(0.0), 0.8, 0.0);
-    col = castShadow(col, p, vec2(1.722,0.352), vec2(0.027,0.012), 0.024, vec3(0.66,0.64,0.76), vec3(0.0), 0.7, 0.0);
-    col = castShadow(col, p, vec2(1.752,0.318), vec2(0.015,0.007), 0.014, vec3(0.66,0.64,0.76), vec3(0.0), 0.7, 0.0);
+    col = castShadow(col, p, cK+vec2(0.035*P,0.0), vec2(0.19,0.062), 0.2, vec3(0.95,0.80,0.74), vec3(0.14,0.08,0.03), 0.4, 1.0);
+    col = castShadow(col, p, cN+vec2(0.016*P,0.0), vec2(0.22,0.066), 0.118, vec3(0.66,0.64,0.76), vec3(0.0), 0.8, 0.0);
+    if(b1.z > 0.04) col = castShadow(col, p, b1.xy, vec2(0.027,0.012)*b1.z, 0.024*b1.z, vec3(0.66,0.64,0.76), vec3(0.0), 0.7, 0.0);
+    if(b2.z > 0.04) col = castShadow(col, p, b2.xy, vec2(0.015,0.007)*b2.z, 0.014*b2.z, vec3(0.66,0.64,0.76), vec3(0.0), 0.7, 0.0);
   } else {
     float sT = fields(p-vec2(0.016, 0.006)).y;                        // the drips' shadow on the counter front
     col *= mix(vec3(1.0), vec3(0.86,0.70,0.56), smoothstep(0.008, -0.004, sT)*0.7);
@@ -426,18 +575,24 @@ void main(){
   if(F.z < 0.004) col = shade(col, p, F.z, vec2(Fx.z-F.z, Fy.z-F.z)/e, 2);
   if(F.x < 0.004) col = shade(col, p, F.x, vec2(Fx.x-F.x, Fy.x-F.x)/e, 0);
 
-  // suds where Scrub meets the counter, and a few bubbles that got away
+  // suds where Scrub meets the counter, bobbing
   for(int i=0;i<15;i++){
     float fi = float(i);
     float ang = mix(3.45, 5.5, (fi+hash1(fi*2.3))/15.0);
-    vec2 bp = cS + vec2(0.238*cos(ang), 0.07*sin(ang)) + vec2(0.0, (hash1(fi*4.1+2.0)-0.6)*0.016);
-    float br = 0.007+0.013*hash1(fi*1.7+0.5);
+    vec2 bp = cS + vec2(0.238*cos(ang), 0.07*sin(ang)) + vec2(0.0, (hash1(fi*4.1+2.0)-0.6)*0.016 + 0.003*cyc(uT, 9.0+mod(fi,4.0), hash1(fi)));
+    float br = (0.007+0.013*hash1(fi*1.7+0.5))*(1.0+0.08*cyc(uT, 6.0+mod(fi,5.0), hash1(fi*3.0)));
     col = bubble(col, p, bp, br, vec3(0.50,0.68,0.92), 0.62);
   }
-  col = bubble(col, p, vec2(0.395,0.725), 0.021, vec3(0.50,0.68,0.92), 0.16);
-  col = bubble(col, p, vec2(0.345,0.80), 0.012, vec3(0.50,0.68,0.92), 0.16);
-  col = bubble(col, p, vec2(0.565,0.775), 0.016, vec3(0.50,0.68,0.92), 0.16);
-  col = bubble(col, p, vec2(0.60,0.86), 0.008, vec3(0.50,0.68,0.92), 0.16);
+  gBehind = smoothstep(0.004, -0.004, min(F.x, min(F.z, F.w)));
+  if(Pu < 0.004) col = shade(col, p, Pu, vec2(Pux-Pu, Puy-Pu)/e, 4);
+  // bubbles that leave through the top and drift up the wall
+  for(int i=0;i<5;i++){
+    float fi = float(i);
+    float ph = fract(hash1(fi*3.1+0.7) + uT/LOOP);
+    vec2 bp = vec2(0.36+0.24*hash1(fi*1.3+5.0) + 0.018*sin(TAU*(2.0*ph+hash1(fi))), 0.645+ph*0.42);
+    float br = (0.008+0.014*hash1(fi*2.9+1.1))*smoothstep(0.0, 0.10, ph);
+    if(br > 0.0012) col = bubble(col, p, bp, br, vec3(0.50,0.68,0.92), 0.16);
+  }
 
   if(F.y < 0.004) col = shade(col, p, F.y, vec2(Fx.y-F.y, Fy.y-F.y)/e, 1);
 
@@ -449,11 +604,16 @@ void main(){
 }
 </script>
 <script>
+// ?w=1280&h=720  frame size      ?ss=2  supersampling      ?t=1.25  one frame at that time (seconds)
+// With no ?t the clip plays live. window.__draw(t) draws any moment; window.__time(n) times n frames.
 (function () {
-  const ss = Number(new URLSearchParams(location.search).get('ss') || 2);
-  const W = 1600, H = 900;
+  const q = new URLSearchParams(location.search);
+  const W = Number(q.get('w') || 1600), H = Number(q.get('h') || 900);
+  const live = !q.has('t');
+  const ss = Number(q.get('ss') || (live ? 1 : 2));
   const glc = document.getElementById('gl');
-  glc.width = W * ss; glc.height = H * ss;
+  const outc = document.getElementById('out');
+  glc.width = W * ss; glc.height = H * ss; outc.width = W; outc.height = H;
   const gl = glc.getContext('webgl', { preserveDrawingBuffer: true, antialias: false }) ||
              glc.getContext('experimental-webgl', { preserveDrawingBuffer: true });
   if (!gl) { window.__err = 'no webgl'; return; }
@@ -475,11 +635,35 @@ void main(){
     gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     gl.uniform2f(gl.getUniformLocation(pr, 'uRes'), glc.width, glc.height);
     gl.viewport(0, 0, glc.width, glc.height);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.finish();
-    const out = document.getElementById('out').getContext('2d');
+    const uT = gl.getUniformLocation(pr, 'uT');
+    const out = outc.getContext('2d');
     out.imageSmoothingEnabled = true; out.imageSmoothingQuality = 'high';
-    out.drawImage(glc, 0, 0, W, H);
+    const px = new Uint8Array(4);
+    function paint(t) {
+      gl.uniform1f(uT, ((t % 8) + 8) % 8);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    window.__draw = function (t) {                      // any moment, straight from the time
+      paint(t);
+      out.drawImage(glc, 0, 0, W, H);
+      return outc.toDataURL('image/png');
+    };
+    window.__time = function (n) {                      // milliseconds for one frame, read back so it is really drawn
+      const ms = [];
+      for (let i = 0; i < n; i++) {
+        const t0 = performance.now();
+        paint(i * 0.37);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        ms.push(performance.now() - t0);
+      }
+      return ms;
+    };
+    if (live) {
+      const t0 = performance.now();
+      (function tick() { paint((performance.now() - t0) / 1000); out.drawImage(glc, 0, 0, W, H); requestAnimationFrame(tick); })();
+    } else {
+      paint(Number(q.get('t'))); gl.finish(); out.drawImage(glc, 0, 0, W, H);
+    }
     window.__done = true;
   } catch (err) { window.__err = String(err && err.message || err); }
 })();
