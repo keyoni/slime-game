@@ -16,7 +16,45 @@ new kind of slime solves a real problem and a business grows out of that.
 - About a dozen slimes by the end of level 3, each known by name.
 - Scope: the first three levels only.
 - Slimes have no faces: a see-through body with a core inside.
-- The look builds on explorations A and C combined (see "A and C combined").
+- The look is the soft slimes from `3d/slimes` (see "The look that is in the
+  game"). It replaces explorations A and C combined, which were lovely as stills
+  but too slow to play.
+- Slimes stay faceless for the most part. Feelings show in how they move. The
+  one exception so far is Peep, a customer who is nothing but eyes.
+
+## Playable so far (level 1)
+
+`npm run dev`, then open `/odd-jobs.html`. The first Slime Shop is still at `/`.
+
+- **Yard**: two plain Dew slimes, and three foods to drag onto them. Three of
+  the same food and a Dew changes.
+- **Shop**: two work stands. A worker on a stand takes in any job it can do,
+  and you see the thing being fixed inside it. Poke it to hurry it along.
+- **Board**: an order nobody can do is pinned as a hint, and comes back once
+  you have the right slime. A dead lantern on day 2 leads to Wick.
+- **Growing the staff**: a worker that has done 3 jobs and eaten 2 of its own
+  food splits off a new Dew. Coins can also adopt one.
+- **Days**: morning, open, evening. The game saves each morning.
+
+| In the game | Was | Eats | Does |
+|---|---|---|---|
+| **Mop** | Scrub | grime | washes shirts and kettles |
+| **Patch** | Tack | sap | mends pots and boots, with gold in the cracks |
+| **Sprig** | Balm | herbs | brings plants back |
+| **Wick** | Glow, moved up from level 3 | embers | lights lanterns, and the shop at night |
+
+Not built yet: the town map, the guild, quests and fights, traits, two-need
+orders, duos and the rank-up. Stew, Brick and Zip from `3d/slimes` have no role
+yet; Stew and Kiln look like the same slime, and Brick could be a level 2 hauler
+and builder.
+
+### The look that is in the game
+
+`src/odd-jobs/slimes.js` is a copy of the engine in `3d/slimes`, made by
+`node scripts/pull-slimes.cjs <path to 3d/slimes>`. Change slimes there and run
+it again. The game's own workers, foods and broken things are in
+`src/odd-jobs/kinds.ts`; a new worker is one food, one kind and one item.
+The townsfolk are the characters from `3d/slimes`, with their faces off.
 
 ## The idea in one paragraph
 
@@ -230,6 +268,6 @@ Level 1 only, in this order:
 
 ## Open questions
 
-1. Which soft look to build on (see "Soft, see-through slimes"), and what the town around them looks like.
+1. What the rest of the town looks like. The yard and shop set the style.
 2. Is the adventurer a set character or one the player dresses and names?
-3. Slime names: the working names above are placeholders.
+3. Slime names: the names in the game and the older ones below are all placeholders.
