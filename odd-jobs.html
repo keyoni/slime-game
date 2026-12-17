@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Odd Jobs</title>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gaegu:wght@700&family=Nunito:wght@600;800&display=swap" />
+    <link rel="stylesheet" href="/src/odd-jobs/style.css" />
+  </head>
+  <body>
+    <canvas id="stage" role="img" aria-label="A slime yard beside an open shop with two work stands and a counter"></canvas>
+    <div id="tip" hidden></div>
+    <header><strong id="day"></strong><span id="coins"></span><button id="adopt"></button><button id="notes">Notebook</button></header>
+    <footer>
+      <p id="hint" role="status" hidden></p>
+      <button id="open" class="main">Open the shop</button>
+    </footer>
+    <section id="evening" hidden aria-labelledby="evTitle">
+      <h2 id="evTitle"></h2>
+      <div id="evText"></div>
+      <button id="sleep" class="main">Start the next day</button>
+    </section>
+    <dialog id="book" aria-labelledby="bookTitle">
+      <h2 id="bookTitle">Notebook</h2>
+      <div id="pages"></div>
+      <div class="row"><button id="again">Start over</button><button id="close" class="main">Close</button></div>
+    </dialog>
+    <script type="module" src="/src/odd-jobs/main.ts"></script>
+  </body>
+</html>

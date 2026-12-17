@@ -4,6 +4,10 @@ A cozy 2D slime-ranching management game that runs in the browser. Raise slimes,
 them with food, combine them into rare hybrids, battle monsters for loot, and run a
 little shop staffed by your slimes.
 
+> **New direction:** the odd-jobs shop, with soft faceless slimes, is playable at
+> `/odd-jobs.html` when the dev server is running. See [docs/design.md](docs/design.md).
+> The rest of this page describes the first version, which is still at `/`.
+
 ## Core loop
 
 1. **Ranch** — feed Basic Slimes elemental foods (3 feedings of one element evolves
