@@ -50,10 +50,14 @@ and builder.
 
 ### The look that is in the game
 
-`src/odd-jobs/slimes.js` is a copy of the engine in `3d/slimes`, made by
-`node scripts/pull-slimes.cjs <path to 3d/slimes>`. Change slimes there and run
-it again. The game's own workers, foods and broken things are in
-`src/odd-jobs/kinds.ts`; a new worker is one food, one kind and one item.
+The slime engine is in `src/odd-jobs/slimes/`, in TypeScript. It began as a copy
+of `3d/slimes`; this is now the main version, and anything new made over there
+has to be brought across by hand. `index.ts` lists what each file is for. To add
+a color, body, inside, top or feeling, add its name in `types.ts`, and
+TypeScript points at the list that still needs it.
+
+The game's own workers, foods and broken things are in `src/odd-jobs/kinds.ts`;
+a new worker is one food, one kind and one item.
 The townsfolk are the characters from `3d/slimes`, with their faces off.
 
 ## The idea in one paragraph

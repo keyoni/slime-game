@@ -1,6 +1,5 @@
 // The page: paints the game, and turns pointer and buttons into game actions.
-import { DRAW, Pen, Slime, bell, clamp, drawBram, idlePose, oval, put } from './slimes.js'
-import type { PenLike } from './slimes.js'
+import { DRAW, Pen, Slime, bell, clamp, drawBram, idlePose, oval, put } from './slimes'
 import { FEEDS, FEED_IDS, ITEMS, KINDS, KIND_IDS, NEEDS } from './kinds'
 import type { FeedId, KindId } from './kinds'
 import { BRAM, H, SLOTS, SOURCES, STATIONS, W, depth, paintBrazier, paintCounter, paintNote, paintPlace, penOn } from './scene'
@@ -23,7 +22,7 @@ const look = { inner: .62, detail: .45 }
 function body(a: { S: Slime; x: number; y: number; k: number }, shadow = true) {
   g.save(); g.translate(a.x, a.y); g.scale(a.k, a.k); const p = penOn(g, 0, 2.3 / a.k * .98); if (shadow) a.S.shadow(p); g.translate(0, -a.S.y); a.S.draw(p, look); g.restore()
 }
-const tag = (p: PenLike, x: number, y: number, need: keyof typeof NEEDS, k = 1) => { p.shape(oval(x, y, 19 * k), { fill: NEEDS[need].col, cut: 0, lw: .9 }); NEEDS[need].draw(put(p, x, y, 0, k)) }
+const tag = (p: Pen, x: number, y: number, need: keyof typeof NEEDS, k = 1) => { p.shape(oval(x, y, 19 * k), { fill: NEEDS[need].col, cut: 0, lw: .9 }); NEEDS[need].draw(put(p, x, y, 0, k)) }
 function paint() {
   if (!back) backdrop(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.drawImage(back!, 0, 0); base(); const p = penOn(g), t = game.clock
   if (game.embers) paintBrazier(p, t)
@@ -37,7 +36,7 @@ function paint() {
   const L: (Actor | Visitor)[] = [...game.slimes.filter(a => !a.S.held), ...game.visitors].sort((a, b) => a.y - b.y)
   for (const a of L) { body(a); if ('order' in a && a.thing === 'carried') { const q = game.at(a, 1); ITEMS[a.order.item].draw(p, q[0], q[1] - 22, .08 * Math.sin(t * 5), .95, a.fixed, a.order.c, t) } }
   for (const f of game.flights) { const u = f.t / f.d, b = f.b(); f.draw(p, f.a[0] + (b[0] - f.a[0]) * u, f.a[1] + (b[1] - f.a[1]) * u - Math.sin(Math.PI * u) * f.h, u, t) }
-  for (const s of game.sparks) if (s.t > 0) DRAW.star(put(p, s.x, s.y, 0, s.r * 1.5 * bell(s.t / s.d)), 1 as never)
+  for (const s of game.sparks) if (s.t > 0) DRAW.star(put(p, s.x, s.y, 0, s.r * 1.5 * bell(s.t / s.d)), 1)
   if (dusk > .01) night()
   if (drag?.a?.S.held) body(drag.a, false); if (drag?.feed && ptr) FEEDS[drag.feed].draw(put(p, ptr.x, ptr.y, .1 * Math.sin(t * 6), 1.25), t)
 }

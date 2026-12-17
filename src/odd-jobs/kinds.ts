@@ -1,7 +1,7 @@
 // What the game is made of: the slimes, what they eat, and the broken things people bring in.
 // Everything here is data plus a small drawing. To add a worker: a feed, a kind, and at least one item with its need.
-import { COLS, DRAW, MID, POT, THING, TOPS, crown0, curve, lerp, mix, oval, piece, pot, put, rnd, slosh, sm } from './slimes.js'
-import type { PenLike, Sheet, Slime, SlimeSpec } from './slimes.js'
+import { DRAW, MID, POT, THING, curve, lerp, mix, oval, piece, pot, put, rnd, slosh, sm } from './slimes'
+import type { Pen, Sheet, Slime, SlimeSpec } from './slimes'
 
 export type Need = 'wash' | 'mend' | 'tend' | 'light'
 export type FeedId = 'grime' | 'sap' | 'herb' | 'ember'
@@ -25,7 +25,7 @@ const CLOTH = ['#5aa8ba', '#e0866a', '#a98bdb', '#efc35a']
 const GLAZE = ['#5aa8ba', '#f0a04a', '#a98bdb', '#86cfa6']
 const mud = (q: Sheet, f: number, spots: number[][]) => { const k = 1 - f; if (k < .06) return; for (const [x, y, r] of spots) q.shape(curve(oval(x, y, r * k * 1.2, r * k, 0, 7).map((p, i) => [p[0] + (i % 2) * 2.4 * k, p[1] + (i % 3) * 1.6 * k]), true, 3), { fill: '#7d6340', cut: 2, lw: .8 }) }
 
-export const ITEMS: Record<ItemId, { name: string; need: Need; pay: number; draw(pen: PenLike, x: number, y: number, r: number, k: number, f: number, c: number, t: number): void }> = {
+export const ITEMS: Record<ItemId, { name: string; need: Need; pay: number; draw(pen: Pen, x: number, y: number, r: number, k: number, f: number, c: number, t: number): void }> = {
   shirt: { name: 'a muddy shirt', need: 'wash', pay: 6, draw(pen, x, y, r, k, f, c) {
     const q = put(pen, x, y, r, k), col = mix(CLOTH[c % 4], '#9a8560', .45 * (1 - f))
     q.shape([[-12, -25, 1], [0, -19], [12, -25, 1], [33, -13, 1], [26, 3, 1], [17, -3, 1], [18, 25, 1], [-18, 25, 1], [-17, -3, 1], [-26, 3, 1], [-33, -13, 1]], { fill: col, cut: 6 })
@@ -39,7 +39,7 @@ export const ITEMS: Record<ItemId, { name: string; need: Need; pay: number; draw
     if (f > .7) q.shape([[-18, 4], [-15, -5], [-11, -8], [-13, 1], [-15, 9]], { fill: '#fffaf0', cut: 0, lw: 0 }); mud(q, f, [[-8, 8, 7], [10, 0, 6], [4, 16, 5]])
   } },
   pot: { name: 'a smashed pot', need: 'mend', pay: 8, draw(pen, x, y, r, k, f, c, t) {
-    const col = GLAZE[c % 4], u = sm(.15, .85, f); if (u >= 1) return pot(pen, x, y, col, 1, k, r)
+    const col = GLAZE[c % 4], u = sm(.15, .85, f); if (u >= 1) return pot(pen, x, y, col, true, k, r)
     for (let i = 0; i < POT.length; i++) { const a = i * 1.05 + t * 1.4 * (f > 0 ? 1 : 0), far = f > 0 ? 26 : 0, sx = f > 0 ? Math.cos(a) * far : (i - 2.5) * 11, sy = f > 0 ? Math.sin(a) * far * .8 : 16 - (i % 2) * 11; piece(pen, i, x + lerp(sx, MID[i][0], u) * k, y + lerp(sy, MID[i][1], u) * k, (1 - u) * (rnd(i, 5) - .5) * 4, col, k) }
   } },
   boot: { name: 'a split boot', need: 'mend', pay: 6, draw(pen, x, y, r, k, f, c) {
@@ -65,21 +65,16 @@ export const ITEMS: Record<ItemId, { name: string; need: Need; pay: number; draw
 }
 
 // ---- the slimes --------------------------------------------------------------------------------
-TOPS.wick = { label: 'A wick', draw(S, pen, side) {
-  if (side < 0) return; const [x, y, r] = crown0(S), q = put(pen, x, y, r, 1), f = Math.sin(S.t * 8) * 2 + (S.sl?.x || 0) * -.2, h = 1 + .12 * Math.sin(S.t * 11)
-  q.line([[0, 8], [1, -2], [-1, -12]], { lw: 3.4 }); q.shape([[-9, -13], [-8, -25 * h], [f, -46 * h, 1], [8, -25 * h], [9, -13], [0, -7]], { fill: '#f08a3c', cut: 0 }); q.shape([[-4.5, -13], [-4, -20], [f * .6, -31 * h, 1], [4, -20], [4.5, -13]], { fill: '#ffe27a', cut: 0, lw: 0 })
-} }
-
 export interface Work { item: ItemId; c: number; f: number }
 export interface Kind {
   name: string; does: string; line: string; need: Need | null; eats: FeedId | null; spec: SlimeSpec
   /** What floats inside. w is the thing it is working on, if any. */
-  inside(S: Slime, pen: PenLike, w: Work | null): void
+  inside(S: Slime, pen: Pen, w: Work | null): void
 }
-const base = { inside: 'none', top: 'none', eyes: 'none', mouth: 'none', trick: 'melt' }
+const base = { inside: 'none', top: 'none', eyes: 'none', mouth: 'none', trick: 'melt' } satisfies Partial<SlimeSpec>
 const at = (S: Slime, h: number, a: number, r: number, f = .8) => slosh(S, S.at(h, a, r), f)
-const carried = (S: Slime, pen: PenLike, w: Work, k: number, h = .46) => { const p = at(S, h, 0, 0, .7); ITEMS[w.item].draw(pen, p[0], p[1], .16 * Math.sin(S.t * 2.1), k, w.f, w.c, S.t); return p }
-const ring = (S: Slime, pen: PenLike, n: number, max: number, speed: number) => { for (let i = 0; i < n; i++) { const u = (S.t * speed * (.6 + rnd(i, 1)) + rnd(i, 2)) % 1, p = at(S, .08 + .78 * u, i * 2.4, .62 * rnd(i, 3) + .15); pen.ink(oval(p[0], p[1], max * (.5 + .5 * rnd(i, 5))), true, { lw: pen.inn, ink: S.col[1] }) } }
+const carried = (S: Slime, pen: Pen, w: Work, k: number, h = .46) => { const p = at(S, h, 0, 0, .7); ITEMS[w.item].draw(pen, p[0], p[1], .16 * Math.sin(S.t * 2.1), k, w.f, w.c, S.t); return p }
+const ring = (S: Slime, pen: Pen, n: number, max: number, speed: number) => { for (let i = 0; i < n; i++) { const u = (S.t * speed * (.6 + rnd(i, 1)) + rnd(i, 2)) % 1, p = at(S, .08 + .78 * u, i * 2.4, .62 * rnd(i, 3) + .15); pen.ink(oval(p[0], p[1], max * (.5 + .5 * rnd(i, 5))), true, { lw: pen.inn, ink: S.col[1] }) } }
 
 export const KINDS: Record<KindId, Kind> = {
   dew: { name: 'Dew', does: 'is not anything yet', line: 'A plain slime. It turns into whatever it eats three of.', need: null, eats: null, spec: { ...base, shape: 'gumdrop', H: 80, R: 54, mat: 'clear', col: 'pearl', move: 'hop' },
@@ -105,8 +100,6 @@ export const KINDS: Record<KindId, Kind> = {
       if (w) carried(S, pen, w, .85, .4); else put(pen, p[0], p[1] + 8, 0, .8 * b).shape([[-9, 8], [-9, -4], [Math.sin(S.t * 8) * 3, -24, 1], [9, -4], [9, 8], [0, 13]], { fill: '#f08a3c', cut: 0 })
     } },
 }
-COLS.cream = ['#f7e3bb', '#d9a67c', '#fff6d8']
-COLS.pearl = ['#e4dfec', '#aba0c6', '#ffffff']
 export const KIND_IDS = Object.keys(KINDS) as KindId[]
 export const workerFor = (n: Need) => KIND_IDS.find(k => KINDS[k].need === n)!
 
