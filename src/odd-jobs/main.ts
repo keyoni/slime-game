@@ -1,5 +1,6 @@
 // The page: paints the game, and turns pointer and buttons into game actions.
-import { DRAW, Pen, Slime, bell, clamp, drawBram, idlePose, oval, put } from './slimes'
+import { DRAW, Slime, bell, clamp, drawBram, oval, put } from './slimes'
+import type { Pen } from './slimes'
 import { FEEDS, FEED_IDS, ITEMS, KINDS, KIND_IDS, NEEDS } from './kinds'
 import type { FeedId, KindId } from './kinds'
 import { BRAM, H, SLOTS, SOURCES, STATIONS, W, depth, paintBrazier, paintCounter, paintNote, paintPlace, penOn } from './scene'
@@ -29,7 +30,7 @@ function paint() {
   for (const f of FEED_IDS) { const n = Math.min(4, game.stock[f]); for (let i = 0; i < n; i++) { const [x, y] = SOURCES[f].at[i]; FEEDS[f].draw(put(p, x, y, (i - 1.5) * .12, near(f) ? 1.12 : 1), t + i) } }
   game.pins.forEach((o, i) => paintNote(p, i, o.item, o.c, t, false))
   // the shopkeeper, behind his counter
-  g.save(); g.translate(BRAM.x, BRAM.y); g.scale(.92, .92); drawBram(new Pen(g, { w: 2.3, wob: 0, boil: 0 }), idlePose(t), 12); g.restore(); paintCounter(p)
+  g.save(); g.translate(BRAM.x, BRAM.y); g.scale(.92, .92); drawBram(g, t); g.restore(); paintCounter(p)
   for (const v of game.visitors) if (v.thing === 'counter') { const s = SLOTS[v.slot]; ITEMS[v.order.item].draw(p, s.x, s.y, 0, 1.06, v.fixed, v.order.c, t); if (v.fixed < 1) tag(p, s.x + 36, s.y - 40, ITEMS[v.order.item].need, .95) }
   // where a carried slime would land
   if (drag?.a?.S.held && ptr) { const to = game.landing(ptr.x, ptr.y), r = drag.a.S.R * depth(to.y) * 1.15; g.save(); g.globalAlpha = .3; g.fillStyle = '#5a3c5c'; g.beginPath(); p.path(oval(to.x, to.y, r, r * .32)); g.fill(); if (to.s >= 0) { g.globalAlpha = 1; p.ink(oval(to.x, to.y + 5, 105, 29), true, { lw: 1.6, ink: '#fff6d8' }) } g.restore() }

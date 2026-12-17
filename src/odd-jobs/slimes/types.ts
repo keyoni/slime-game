@@ -1,5 +1,6 @@
 // The words the slime engine is written in. A slime is a SlimeSpec: one choice from each list of names below.
 // To add a part, add its name here; TypeScript then points at the list that still needs it.
+import type { BodyName } from './blender'
 import type { Pen } from './pen'
 import type { Slime } from './slime'
 
@@ -50,6 +51,7 @@ export type ColorName =
   | 'cream'
   | 'rose'
   | 'pearl'
+  | 'candle'
 export type InsideName =
   'none' | 'bubbles' | 'fruit' | 'fish' | 'bones' | 'pockets' | 'babies' | 'stars' | 'bee' | 'eggs'
 export type TopName =
@@ -119,9 +121,12 @@ export interface SlimeSpec {
   id?: string
   name?: string
   line?: string
+  /** Its own model in the Blender file. Without one it gets the plain body for its shape. */
+  body?: BodyName
   shape: ShapeName
   mat: MatName
-  col: ColorName
+  /** Only to wear something else than its model does. */
+  col?: ColorName
   inside: InsideName
   top: TopName
   eyes: EyeName
@@ -129,9 +134,10 @@ export interface SlimeSpec {
   move: MoveName
   trick: TrickName
   feel?: FeelName
-  /** Height and half width, when the shape's own do not suit. */
+  /** Height and half width, when the model's own do not suit. */
   H?: number
   R?: number
+  /** How much bigger than usual. */
   size?: number
   /** How much stiffer than its material. */
   firm?: number
@@ -148,29 +154,28 @@ export interface SlimeSpec {
 // ---- the parts ---------------------------------------------------------------------------------
 /** Main color, shade, and the light that gathers inside. */
 export type Palette = string[]
-/** body: how solid, tint: how much the insides are covered, k: springiness, c: how fast it calms, soft: how hard it splats. */
-export interface Mat {
+/** How a material looks. Comes from Blender. body: how solid, tint: how much the insides are covered, cut: how deep the shade goes. */
+export interface Look {
   body: number
   tint: number
   cut: number
   glow: number
+  far: number
+  /** 0 for none, 1 a little, 2 a lot, and its color. */
+  shine: number
+  hl: string
+  deepA: number
+  glowA: number
+}
+/** And how it wobbles. k: springiness, c: how fast it calms, soft: how hard it splats. */
+export interface Mat extends Look {
   k: number
   c: number
   soft: number
-  far?: 1
-  shine?: 1 | 2
-  deepA?: number
-  glowA?: number
-  /** The color of the shine. */
-  hl?: string
 }
 type Paint = (S: Slime, pen: Pen) => void
 export interface Shape {
   label: string
-  H: number
-  R: number
-  /** Half width at a height share, as a share of R. */
-  r(h: number): number
   /** Square when seen from above. */
   sq?: 1
   /** The widest it may bulge. */

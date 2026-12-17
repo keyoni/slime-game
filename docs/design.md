@@ -50,11 +50,26 @@ and builder.
 
 ### The look that is in the game
 
-The slime engine is in `src/odd-jobs/slimes/`, in TypeScript. It began as a copy
-of `3d/slimes`; this is now the main version, and anything new made over there
-has to be brought across by hand. `index.ts` lists what each file is for. To add
-a color, body, inside, top or feeling, add its name in `types.ts`, and
-TypeScript points at the list that still needs it.
+The slimes are made in Blender: `3d/slimes/blend/slimes.blend` holds every body,
+color, look and face, and the things in and on them. Old Bram is
+`3d/slimes/blend/people/bram.blend`. To bring a change into the game:
+
+1. Edit and save the `.blend`.
+2. In the `3d` folder: `zsh update_page.sh slimes`
+3. Here: `npm run slimes`
+
+That writes `src/odd-jobs/slimes/blender/*.json`, which nobody edits by hand.
+If something was renamed or removed in Blender, `npm run build` points at the
+code that used it.
+
+How slimes move, feel and do tricks is code, in `src/odd-jobs/slimes/`, and that
+is the main version: new moves made in `3d/slimes` have to be brought across by
+hand. `index.ts` lists what each file is for.
+
+Mop, Patch and Sprig wear their own models, a little bigger than in Blender. Dew
+and Wick have no model yet, so they use the plain gumdrop and tall bodies in
+colors only the game has. The things people bring in, the foods and the shop
+itself are still drawn in code.
 
 The game's own workers, foods and broken things are in `src/odd-jobs/kinds.ts`;
 a new worker is one food, one kind and one item.

@@ -1,9 +1,11 @@
-// The bodies. A shape is a half width at every height (r), and whatever else makes it special.
-import { TAU, bell, clamp, hash, lerp, mix, rnd, sm } from './math'
+// What makes each kind of body special. How tall and wide it is comes from its model in Blender.
+import { TAU, bell, clamp, lerp, mix, rnd, sm } from './math'
+import { CRUST, CRUST_COL, CUP, LAVA, PARTS, PLACE, thing } from './blender'
 import { CY, DARK, SY } from './body'
 import { curve, oval, tube } from './lines'
 import { COLS } from './looks'
 import { face } from './faces'
+import { put } from './pen'
 import type { Slime } from './slime'
 import type { Pen } from './pen'
 import type { Pt, Lump, ShapeName, Shape } from './types'
@@ -19,21 +21,46 @@ export const rings = (S: Slime, E: Lump[]) => {
       oz = qz + (S.off ? S.off[1] : 0),
       r = Math.max(2, S.R * S.prof(h) * S.wide(h, b)),
       p = S.tip([ox, -S.up(h) * CY + oz * SY])
-    E.push([p[0], p[1], r, Math.max(Math.min(thick, r), r * SY), 0])
+    if (S.body.n === 1) {
+      E.push([p[0], p[1], r, Math.max(Math.min(thick, r), r * SY), 0])
+      continue
+    }
+    // not round: see how far it reaches to each side from here
+    let x0 = 1e9,
+      x1 = -1e9,
+      z0 = 1e9,
+      z1 = -1e9
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * TAU,
+        q = S.R * S.prof(h, a) * S.wide(h, b),
+        X = q * Math.sin(a + S.yaw),
+        Z = q * Math.cos(a + S.yaw)
+      x0 = Math.min(x0, X)
+      x1 = Math.max(x1, X)
+      z0 = Math.min(z0, Z)
+      z1 = Math.max(z1, Z)
+    }
+    const w = Math.max(2, (x1 - x0) / 2)
+    E.push([
+      p[0] + (x0 + x1) / 2,
+      p[1] + ((z0 + z1) / 2) * SY,
+      w,
+      Math.max(Math.min(thick, w), ((z1 - z0) / 2) * SY),
+      0,
+    ])
   }
 }
 
-const dome = (h: number, p = 2.5) => Math.sqrt(Math.max(0, 1 - h ** p))
-
 const lobes = (S: Slime, f: (side: number) => void) => {
-  const g = S.gap ?? 0.42,
+  const g = S.apart,
     a = S.yaw,
     R = S.R,
-    H = S.H
+    H = S.H,
+    [w, h] = S.body.right || [0.62, 0.84]
   for (const s of Math.sin(a) > 0 ? [1, -1] : [-1, 1]) {
     S.off = [s * Math.cos(a) * R * g, -s * Math.sin(a) * R * g]
-    S.R = R * (s < 0 ? 0.7 : 0.62)
-    S.H = H * (s < 0 ? 1 : 0.84)
+    S.R = R * (s < 0 ? 0.7 : w)
+    S.H = H * (s < 0 ? 1 : h)
     f(s)
   }
   S.off = null
@@ -64,14 +91,12 @@ const hullOf = (P: Pt[]) => {
 
 const bubs = (S: Slime) => {
   const O: { x: number; y: number; r: number; z: number; i: number }[] = []
-  for (let i = 0; i < 17; i++) {
-    const h = [0, 0.02, 0.04, 0, 0.06, 0.02, 0.3, 0.34, 0.38, 0.3, 0.42, 0.34, 0.62, 0.66, 0.6, 0.84, 0.12][i],
-      a = i * 2.4,
-      cyc = (S.t * 0.23 * (0.6 + rnd(i, 4)) + rnd(i, 5)) % 1,
+  for (const [i, h, a, rf, r0] of PARTS.bubble) {
+    const cyc = (S.t * 0.23 * (0.6 + rnd(i, 4)) + rnd(i, 5)) % 1,
       g = i > 5 ? (cyc < 0.1 ? sm(0, 0.1, cyc) * 1.1 : cyc > 0.97 ? 0 : 1 + 0.12 * Math.sin(S.t * 5 + i)) : 1,
       pop = S.act ? Math.max(0, 1 - 3 * bell(clamp(S.tr * 1.7 - h * 0.7, 0, 1)) * (i > 5 ? 1 : 0)) : 1,
-      p = S.at(h, a, h > 0.8 ? 0.2 : 0.72),
-      r = (((i === 16 ? 26 : 13 + 17 * rnd(i, 1)) * S.R) / 56) * g * pop
+      p = S.at(h, a, rf),
+      r = r0 * S.R * g * pop
     if (r > 1.5) O.push({ x: p[0], y: p[1] - r * 0.55, r, z: p[2], i })
   }
   return O
@@ -79,31 +104,26 @@ const bubs = (S: Slime) => {
 
 const thorns = (S: Slime) => {
   const O: { a: Pt; b: Pt; z: number }[] = []
-  for (let i = 0; i < 26; i++) {
-    const h = 0.14 + 0.8 * ((i * 0.7549) % 1),
-      a = i * 2.39996,
-      z = S.at(h, a)[2]
+  for (const [i, h, a, rf, L0] of PARTS.thorn) {
+    const z = S.at(h, a)[2]
     if (z > 0.62 && h < 0.72) continue
     const L =
-        21 +
-        9 * rnd(i, 2) +
+        L0 +
         4 * Math.sin(S.t * 3 + i * 1.7) +
         (24 + 18 * rnd(i, 3)) * clamp(S.wow + S.trd * (0.7 + 0.3 * Math.sin(S.t * 14 + i)), 0, 1.15),
-      p = S.at(h, a, 0.8),
-      q = S.at(h, a, 1.02),
+      p = S.at(h, a, rf),
+      q = S.at(h, a, rf + 0.22),
       n = [Math.sin(a + S.yaw) * Math.cos(h * 1.45), -Math.sin(h * 1.45) - 0.1]
     O.push({ a: p, b: [q[0] + n[0] * L, q[1] + n[1] * L * 1.05 + Math.max(0, z) * 3], z })
   }
   return O
 }
 
-export const runs = (S: Slime) =>
-  [0, 1, 2, 3, 4, 5].map((i) => {
-    const a = -1.75 + i * 0.86,
-      u = (S.t * 0.075 * (0.7 + 0.6 * rnd(i, S.seed)) + rnd(i, 3)) % 1,
-      h0 = 0.8 - 0.34 * rnd(i, 6),
+const runs = (S: Slime) =>
+  PARTS.drip.map(([i, a, h0, r]) => {
+    const u = (S.t * 0.075 * (0.7 + 0.6 * rnd(i, S.seed)) + rnd(i, 3)) % 1,
       h1 = lerp(h0, 0.06, u * u)
-    return { a, h0, h1, r: (((8 + 5 * rnd(i, 7)) * S.R) / 56) * (u > 0.9 ? (1 - u) * 10 : 1) }
+    return { a, h0, h1, r: r * S.R * (u > 0.9 ? (1 - u) * 10 : 1) }
   })
 
 function drips(S: Slime, E: Lump[]) {
@@ -140,58 +160,48 @@ function dripLines(S: Slime, pen: Pen) {
 
 function plates(S: Slime, pen: Pen) {
   const c = pen.ctx,
-    n = 9,
-    heat = 0.5 + 0.5 * Math.sin(S.t * 1.7) + S.trd * 1.2
-  for (let j = 0; j < 4; j++)
-    for (let i = 0; i < n; i++) {
-      const h0 = [0, 0.27, 0.53, 0.77][j],
-        h1 = [0.25, 0.51, 0.75, 1][j],
-        m = j === 3 ? 4 : n
-      if (i >= m) continue
-      const a0 = ((i + (j % 2) * 0.5) / m) * TAU,
-        w = TAU / m
-      if (S.at((h0 + h1) / 2, a0)[2] < -0.35) continue
-      if (j === 1 && Math.abs(Math.atan2(Math.sin(a0), Math.cos(a0))) < 0.75) continue
-      const g = 0.12 + 0.03 * heat,
-        P = [
-          [-0.5 + g, 0.1],
-          [-0.5 + g * 0.8, 0.62],
-          [-0.28, 0.96 - g * 0.4],
-          [0.2, 1 - g * 0.5],
-          [0.5 - g, 0.7],
-          [0.5 - g * 0.7, 0.2],
-          [0.22, 0.02 + g * 0.3],
-          [-0.2, 0.05],
-        ].map(([u, v], k) => {
-          const s = i * 8 + k + j * 70
-          return S.at(
-            clamp(lerp(h0, h1, v) + 0.05 * hash(s, 1, 3), 0, 0.99),
-            a0 + w * (u + 0.1 * hash(s, 2, 3)),
-            1.01,
-          ).slice(0, 2)
-        })
-      pen.shape(curve(P, true, 5), {
-        fill: '#5b4a5c',
-        cut: 0,
-        lw: pen.inn * 0.8,
-        deco: () => {
-          c.fillStyle = '#3b2e44'
-          c.beginPath()
-          c.rect(-900, -900, 1800, 1800)
-          pen.path(curve(P, true, 5), -3.5, -5)
-          c.fill('evenodd')
-        },
-      })
-    }
-  c.fillStyle = 'rgba(40,24,52,.34)'
+    heat = 0.5 + 0.5 * Math.sin(S.t * 1.7) + S.trd * 1.2,
+    g = 1 - 0.07 * (heat - 0.5),
+    [base, deep] = CRUST_COL
+  for (const { row, a: a0, P: Q } of CRUST) {
+    if (S.at([0.12, 0.39, 0.64, 0.88][row], a0)[2] < -0.35) continue
+    const m = Q.reduce((s, p) => s + p[1] / Q.length, 0),
+      P = curve(
+        Q.map(([a, h]) => S.at(clamp(m + (h - m) * g, 0, 0.99), a0 + a * g, 1.01).slice(0, 2)),
+        true,
+        5,
+      )
+    pen.shape(P, {
+      fill: base,
+      cut: 0,
+      lw: pen.inn * 0.8,
+      deco: () => {
+        c.fillStyle = deep
+        c.beginPath()
+        c.rect(-900, -900, 1800, 1800)
+        pen.path(P, -3.5, -5)
+        c.fill('evenodd')
+      },
+    })
+  }
+  c.globalAlpha = 0.34
+  c.fillStyle = DARK
   const k = S.R * 0.3
   c.beginPath()
   c.rect(-3e3, -3e3, 6e3, 6e3)
   for (const P of S.out) pen.path(P, pen.light[0] * k, pen.light[1] * k)
   c.fill('evenodd')
+  c.globalAlpha = 1
 }
 
-const cupRim = (S: Slime) => ({ a: S.R * 1.32, h: S.H * 0.58 })
+const cupRim = (S: Slime) => ({ a: S.R * CUP.a, h: S.H * CUP.h })
+/** How wide the cup is at a height share, 1 at the rim. */
+const cupWide = (y: number) => {
+  const L = CUP.side
+  let i = 0
+  while (i < L.length - 2 && L[i + 1][0] < y) i++
+  return lerp(L[i][1], L[i + 1][1], clamp((y - L[i][0]) / (L[i + 1][0] - L[i][0] || 1), 0, 1))
+}
 
 function cup(S: Slime, pen: Pen, side: number) {
   const { a, h } = cupRim(S),
@@ -208,41 +218,39 @@ function cup(S: Slime, pen: Pen, side: number) {
     if (Math.abs(hd) < 0.25 && hz < 0) return
     const x = a * 0.86 * hd,
       z = a * 0.8 * hz * SY,
-      k = 30 * hd,
-      P = [
-        [x, -h * 0.8 + z],
-        [x + k * 1.1, -h * 0.86 + z],
-        [x + k * 1.35, -h * 0.5 + z],
-        [x + k * 0.3 - hd * 4, -h * 0.2 + z],
-      ].map(T)
-    pen.fuse([{ P: tube(P, [6, 6, 6, 6]), fill: '#e9efe4', cut: 5 }])
+      r0 = CUP.handle[0][0],
+      P = CUP.handle.map(([r, y]) => T([x + (r - r0) * a * hd, -h * y + z]))
+    pen.fuse([
+      {
+        P: tube(
+          P,
+          P.map(() => CUP.thick),
+        ),
+        fill: CUP.handle_col,
+        cut: 5,
+      },
+    ])
   }
   if (side < 0) {
     if (hz < 0) handle()
-    pen.shape(el(a, h, 0, TAU, 40).slice(0, -1), { fill: '#b9b4b8', cut: 0, lw: 0.9 })
+    pen.shape(el(a, h, 0, TAU, 40).slice(0, -1), { fill: PLACE.cup_inside, cut: 0, lw: 0.9 })
     return
   }
-  const prof = [
-      [1, 1],
-      [0.985, 0.7],
-      [0.9, 0.36],
-      [0.7, 0.1],
-      [0.6, 0],
-    ],
+  const prof = [1, 0.7, 0.36, 0.1, 0].map((y) => [cupWide(y), y]),
     L = prof.map(([r, y]) => T([-a * r, -h * y * CY])),
     Rr = prof.map(([r, y]) => T([a * r, -h * y * CY])).reverse(),
     P = [
       ...el(a, h, -Math.PI / 2, Math.PI / 2),
       ...curve(Rr.reverse(), false, 6).slice(1),
-      ...el(a * 0.6, 0, Math.PI / 2, -Math.PI / 2, 10).slice(1),
+      ...el(a * cupWide(0), 0, Math.PI / 2, -Math.PI / 2, 10).slice(1),
       ...curve(L.reverse(), false, 6),
     ]
   pen.shape(P, {
-    fill: '#f6f0dd',
+    fill: CUP.col,
     cut: a * 0.3,
     deco: () => {
       const st = (y0: number, y1: number, col: string) => {
-        const r = (y: number) => a * lerp(0.6, 1, Math.pow(y, 0.45))
+        const r = (y: number) => a * cupWide(y)
         c.fillStyle = col
         c.beginPath()
         pen.path([
@@ -251,63 +259,33 @@ function cup(S: Slime, pen: Pen, side: number) {
         ])
         c.fill()
       }
-      st(0.66, 0.78, '#4f8f9c')
-      st(0.5, 0.56, '#dd6b4a')
+      for (const [y0, y1, col] of CUP.stripes as [number, number, string][]) st(y0, y1, col)
     },
   })
   if (hz >= 0) handle()
   for (const s of [-1, 1]) {
     const q = s * 0.52 + S.yaw * 0.2,
       p = T([Math.sin(q) * a, -h * CY + Math.cos(q) * a * SY])
-    pen.shape(
-      curve(
-        [
-          [p[0] - 10, p[1] - 8],
-          [p[0], p[1] - 14],
-          [p[0] + 10, p[1] - 8],
-          [p[0] + 9, p[1] + 7],
-          [p[0], p[1] + 11],
-          [p[0] - 9, p[1] + 7],
-        ],
-        true,
-        3,
-      ),
-      { fill: S.col[0], cut: 4, lw: 0.8 },
-    )
+    thing(put(pen, p[0], p[1]), 'paw', { col: { C0: S.col[0] } })
   }
 }
 
 export const SHAPES: Record<ShapeName, Shape> = {
-  gumdrop: { label: 'Gumdrop', H: 92, R: 60, r: (h) => dome(h) * (1 + 0.1 * (1 - h) ** 3) },
+  gumdrop: { label: 'Gumdrop' },
   flan: {
     label: 'Pudding',
-    H: 78,
-    R: 66,
-    r: (h) =>
-      h > 0.86
-        ? (0.7 + 0.02) * Math.sqrt(Math.max(0, 1 - ((h - 0.86) / 0.14) ** 2.4)) * (1 - 0) + 0
-        : lerp(1, 0.72, h / 0.86),
   },
   tall: {
     label: 'Tall goo',
-    H: 150,
-    R: 52,
-    r: (h) => dome(h, 3.4) * (0.66 + 0.5 * (1 - h) ** 2.6 + 0.12 * Math.sin(h * 7 + 1)),
     more: drips,
     lines: dripLines,
   },
   egg: {
     label: 'Egg',
-    H: 132,
-    R: 52,
-    r: (h) => Math.sqrt(Math.max(0, 1 - h ** 2.7)) * (0.86 + 0.2 * Math.sin(h * 3.4 + 0.25)),
   },
   cube: {
     label: 'Cube',
-    H: 104,
-    R: 56,
     sq: 1,
-    r: () => 1,
     hull: (S) => {
       const K = cubeK(),
         n = 8,
@@ -396,12 +374,9 @@ export const SHAPES: Record<ShapeName, Shape> = {
         )
     },
   },
-  mound: { label: 'Sagging', H: 88, R: 86, r: (h) => dome(h, 1.7) * (1 + 0.16 * (1 - h) ** 4) },
+  mound: { label: 'Sagging' },
   ball: {
     label: 'Ball',
-    H: 104,
-    R: 54,
-    r: (h) => Math.sqrt(Math.max(0, 1 - (2 * h - 1) ** 2)) * 0.99 + 0.02,
     lumps: (S, E) => {
       for (let i = 0; i <= 22; i++) {
         const h = 0.5 - 0.5 * Math.cos((i / 22) * Math.PI),
@@ -420,26 +395,19 @@ export const SHAPES: Record<ShapeName, Shape> = {
   },
   puddle: {
     label: 'Puddle',
-    H: 24,
-    R: 92,
-    r: (h) => dome(h, 2) * (1 + 0.12 * (1 - h) ** 2),
     lumps: (S, E) => {
       const q = Math.min(1, Math.max(0, S.s - 1.2))
       rings(S, E)
-      for (let i = 0; i < 9; i++) {
-        const a = (i / 9) * TAU + S.yaw,
-          r = S.R * S.wide(0, S.o[0].b) * (0.88 + 0.1 * Math.sin(i * 2.4) + 0.05 * Math.sin(S.t * 2.6 + i * 2)),
-          z = 24 + 8 * Math.sin(i * 3.1)
+      PARTS.edge.forEach(([a0, r0, z], i) => {
+        const a = a0 + S.yaw,
+          r = S.R * S.wide(0, S.o[0].b) * (r0 + 0.05 * Math.sin(S.t * 2.6 + i * 2))
         E.push([Math.sin(a) * r, Math.cos(a) * r * SY, z * (1 - q * 0.6), z * 0.34, 10])
-      }
+      })
     },
   },
   foam: {
     label: 'Foam',
     sharp: 1,
-    H: 78,
-    R: 56,
-    r: (h) => dome(h, 2.2),
     lumps: (S, E) => {
       for (const b of bubs(S)) E.push([b.x, b.y, b.r, b.r * 0.96, 2])
     },
@@ -453,7 +421,7 @@ export const SHAPES: Record<ShapeName, Shape> = {
           ink: mix(S.col[1], DARK, 0.35),
         })
         const c = pen.ctx
-        c.fillStyle = '#fffaf0'
+        c.fillStyle = S.mat.hl
         c.beginPath()
         pen.path(oval(b.x - r * 0.42, b.y - r * 0.45, r * 0.2, r * 0.13, -0.7))
         c.fill()
@@ -462,10 +430,7 @@ export const SHAPES: Record<ShapeName, Shape> = {
   },
   spikes: {
     label: 'Spiky',
-    H: 74,
-    R: 54,
     sharp: 0,
-    r: (h) => dome(h, 2.2),
     more: (S, E) => {
       for (const q of thorns(S))
         for (let i = 0; i < 10; i++) {
@@ -481,7 +446,7 @@ export const SHAPES: Record<ShapeName, Shape> = {
           false,
           4,
         ),
-        { lw: 2.6, ink: '#e8e2ff' },
+        { lw: 2.6, ink: PLACE.thorn_light },
       )
       for (const q of thorns(S))
         if (q.z > 0.3) {
@@ -499,16 +464,13 @@ export const SHAPES: Record<ShapeName, Shape> = {
                 false,
                 4,
               ),
-              { lw: pen.inn * 0.9, ink: s * n[0] + s * n[1] < 0 ? S.col[2] : '#181222' },
+              { lw: pen.inn * 0.9, ink: s * n[0] + s * n[1] < 0 ? S.col[2] : PLACE.thorn_dark },
             )
         }
     },
   },
   twin: {
     label: 'Two in one',
-    H: 104,
-    R: 78,
-    r: (h) => dome(h, 2.5) * (1 + 0.1 * (1 - h) ** 3),
     lumps: (S, E) =>
       lobes(S, () => {
         const n = E.length
@@ -517,12 +479,12 @@ export const SHAPES: Record<ShapeName, Shape> = {
       }),
     skin: (S, pen) => {
       const c = pen.ctx,
-        g = (S.gap ?? 0.42) * S.R * Math.cos(S.yaw),
+        g = S.apart * S.R * Math.cos(S.yaw),
         s = Math.sign(g) || 1,
         P: Pt[] = []
       for (let y = 60; y >= -240; y -= 10)
         P.push([S.lv(clamp(-y / S.H, 0, 1))[0] + s * 4 * Math.sin(y * 0.07 + S.t * 2), y])
-      const [b, d, gl] = COLS[S.sp.col2 || 'mint']
+      const [b, d, gl] = ((!S.sp.col2 || S.sp.body) && S.body.col2) || COLS[S.sp.col2 || 'mint']
       if (Math.abs(Math.cos(S.yaw)) < 0.25) return
       c.save()
       c.beginPath()
@@ -551,7 +513,7 @@ export const SHAPES: Record<ShapeName, Shape> = {
           face: {
             ...q.face,
             a:
-              (s * 0.3 * (1 - (S.gap ?? 0.42))) / 0.58 -
+              (s * 0.3 * (1 - S.apart)) / 0.58 -
               (Math.cos(S.yaw) > -0.1 ? 0.6 * Math.atan2(Math.sin(S.yaw), Math.cos(S.yaw)) : 0),
           },
         })
@@ -559,9 +521,6 @@ export const SHAPES: Record<ShapeName, Shape> = {
   },
   rock: {
     label: 'Volcano',
-    H: 104,
-    R: 74,
-    r: (h) => (h > 0.93 ? 0.42 * Math.sqrt(Math.max(0, 1 - ((h - 0.93) / 0.07) ** 2)) + 0.02 : 1.04 - 0.64 * h ** 0.8),
     skin: plates,
     lines: (S, pen) => {
       const e = (h: number, r: number) => {
@@ -572,16 +531,13 @@ export const SHAPES: Record<ShapeName, Shape> = {
         }
         return P
       }
-      pen.shape(e(0.93, 0.86), { fill: '#b3382f', cut: 0, lw: pen.inn })
-      pen.shape(e(0.9, 0.68 + 0.06 * Math.sin(S.t * 3)), { fill: '#ffd45e', cut: 0, lw: 0 })
+      pen.shape(e(0.93, 0.86), { fill: LAVA[0], cut: 0, lw: pen.inn })
+      pen.shape(e(0.9, 0.68 + 0.06 * Math.sin(S.t * 3)), { fill: LAVA[1], cut: 0, lw: 0 })
     },
   },
   cup: {
     label: 'In a cup',
     cap: 1.16,
-    H: 104,
-    R: 47,
-    r: (h) => dome(h, 3.6),
     behind: (S, pen) => cup(S, pen, -1),
     clip: (S, pen) => {
       const r = cupRim(S)

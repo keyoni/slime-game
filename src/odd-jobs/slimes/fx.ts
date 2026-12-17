@@ -1,6 +1,7 @@
 // Small things that fly off a slime.
 import { sm } from './math'
 import { DARK } from './body'
+import { PLACE } from './blender'
 import { curve, oval } from './lines'
 import type { Slime } from './slime'
 import type { Pen } from './pen'
@@ -20,7 +21,7 @@ export const FX: Record<FleckName, (f: Fleck, pen: Pen, S: Slime) => void> = {
     if (u > 0.93) return
     const x = f.x + 5 * Math.sin(f.t * 5 + f.r)
     pen.shape(oval(x, f.y, r, r), { fill: S.col[2], cut: 0, lw: pen.inn })
-    pen.ctx.fillStyle = '#fffaf0'
+    pen.ctx.fillStyle = PLACE.white
     pen.ctx.beginPath()
     pen.path(oval(x - r * 0.35, f.y - r * 0.35, r * 0.25, r * 0.2))
     pen.ctx.fill()
@@ -45,18 +46,18 @@ export const FX: Record<FleckName, (f: Fleck, pen: Pen, S: Slime) => void> = {
         true,
         3,
       ),
-      { fill: u < 0.4 ? '#ffd45e' : '#f08a3c', cut: 0, lw: pen.inn },
+      { fill: u < 0.4 ? PLACE.flame : PLACE.flame_end, cut: 0, lw: pen.inn },
     )
   },
   steam: (f, pen) => {
     const u = f.t / f.d,
       r = f.r * (0.6 + u * 1.3)
     pen.ctx.globalAlpha = 1 - u * u
-    pen.shape(curve(oval(f.x, f.y, r * 1.2, r, 0, 7), true, 3), { fill: '#fffaf0', cut: 0, lw: pen.inn })
+    pen.shape(curve(oval(f.x, f.y, r * 1.2, r, 0, 7), true, 3), { fill: PLACE.steam, cut: 0, lw: pen.inn })
     pen.ctx.globalAlpha = 1
   },
   water: (f, pen) => {
     if (f.y > 4) return
-    pen.shape(oval(f.x, f.y, f.r * 0.8, f.r * 1.4), { fill: '#9fdcec', cut: 0, lw: pen.inn })
+    pen.shape(oval(f.x, f.y, f.r * 0.8, f.r * 1.4), { fill: PLACE.water, cut: 0, lw: pen.inn })
   },
 }

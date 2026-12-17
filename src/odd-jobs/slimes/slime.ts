@@ -4,6 +4,7 @@
 import { clamp, hex, lerp, mix, rnd } from './math'
 import { CY, DARK, G, NL, SY } from './body'
 import { calm, contour, oval } from './lines'
+import { BODIES, LINES, PLACE, PLAIN, skin } from './blender'
 import { COLS, MATS } from './looks'
 import { SHAPES, rings } from './shapes'
 import { face, stalks } from './faces'
@@ -13,6 +14,7 @@ import { FX } from './fx'
 import { FEEL, feel } from './feelings'
 import { MOVES } from './moves'
 import { TRICKS } from './tricks'
+import type { Body } from './blender'
 import type { Pen } from './pen'
 import type { Pt, Lump, FeelName, FaceSpec, SlimeSpec, Palette, Mat, Shape, Roam, Pose, Fleck } from './types'
 
@@ -32,6 +34,8 @@ export class Slime {
   sp: SlimeSpec
   seed: number
   shape: Shape
+  /** Its model, measured. */
+  body: Body
   mat: Mat
   col: Palette
   /** The color its face is drawn in. */
@@ -112,6 +116,9 @@ export class Slime {
   /** Set by the twirl and by two in one. */
   y0 = 0
   gap?: number
+  get apart() {
+    return this.gap ?? this.body.gap ?? 0.42
+  }
 
   // ---- for whoever uses it
   /** Leans and squashes it from outside: taller, sideways, curl. */
@@ -134,17 +141,20 @@ export class Slime {
     this.ht = rnd(seed, 5)
     this.ph = rnd(seed, 6)
     this.shape = SHAPES[spec.shape]
-    this.mat = MATS[spec.mat]
-    this.H = (spec.H || this.shape.H) * (spec.size || 1)
-    this.R = (spec.R || this.shape.R) * (spec.size || 1)
-    this.col = COLS[spec.col]
-    this.ink = hex(this.col[0]).reduce((a, b) => a + b) < 270 ? '#f6e9c8' : DARK
+    const made = spec.body && BODIES[spec.body],
+      z = (spec.size || 1) / (made ? made.size : 1)
+    this.body = made || PLAIN[spec.shape]
+    this.mat = made ? { ...MATS[spec.mat], ...made.look } : MATS[spec.mat]
+    this.H = (spec.H || this.body.H) * z
+    this.R = (spec.R || this.body.R) * z
+    this.col = spec.col ? COLS[spec.col] : this.body.col
+    this.ink = hex(this.col[0]).reduce((a, b) => a + b) < 270 ? PLACE.ink_on_dark : DARK
     this.k = this.mat.k * (spec.firm || 1)
     this.riders = (spec.riders || []).map((r, i) => new Slime(r, seed * 3 + i + 1))
   }
-  /** Half width at a height share, before any wobble. */
-  prof(h: number) {
-    return this.shape.r(clamp(h, 0, 1))
+  /** Half width at a height share, before any wobble: in one direction, or on average. */
+  prof(h: number, a?: number) {
+    return skin(this.body, clamp(h, 0, 1), a, !!this.shape.sq)
   }
   /** The wobble at a height share: pushed x, z and bulge. */
   lv(h: number) {
@@ -168,12 +178,7 @@ export class Slime {
   /** A point on (rf = 1) or in the body: height share, angle from the face, distance from the middle. [x, y, how much it faces you] */
   at(h: number, a: number, rf = 1, sx = 0): Pt {
     const [ox, oz, b] = this.lv(h),
-      r =
-        this.R *
-        this.prof(h) *
-        this.wide(h, b) *
-        rf *
-        (this.shape.sq ? 1 / (Math.abs(Math.cos(a)) ** 7 + Math.abs(Math.sin(a)) ** 7) ** (1 / 7) : 1),
+      r = this.R * this.prof(h, a) * this.wide(h, b) * rf,
       A = a + this.yaw,
       f = this.off,
       x = ox + r * Math.sin(A) + sx + (f ? f[0] : 0),
@@ -466,8 +471,8 @@ export class Slime {
       m = S.mat,
       [base, deep, glow] = S.col,
       R = S.R,
-      inn = o.inner ?? 0.62,
-      det = o.detail ?? 0.45
+      inn = o.inner ?? LINES.line_inside,
+      det = o.detail ?? LINES.line_detail
     pen.inn = inn
     pen.det = det
     pen.seed = S.seed
@@ -526,8 +531,8 @@ export class Slime {
     c.globalAlpha = 1
     const cut = R * m.cut,
       [lx, ly] = pen.light
-    not(lx * cut, ly * cut, deep, m.deepA ?? 1)
-    if (m.glow) not(lx * cut * m.glow, ly * cut * m.glow, glow, m.glowA ?? 0.85)
+    not(lx * cut, ly * cut, deep, m.deepA)
+    if (m.glow) not(lx * cut * m.glow, ly * cut * m.glow, glow, m.glowA)
     S.shape.skin?.(S, pen)
     back.skin?.(S, pen)
     ins.over?.(S, pen)
@@ -558,7 +563,7 @@ export class Slime {
       jelly = this.mat.tint < 0.75 ? this.col[2] : null
     c.save()
     c.globalAlpha = 0.3 * f
-    c.fillStyle = '#5a3c5c'
+    c.fillStyle = PLACE.shadow
     c.beginPath()
     pen.path(oval(q * 0.36, 2, q * 1.3 * (0.6 + 0.4 * f), q * 0.42 * (0.6 + 0.4 * f)))
     c.fill()
@@ -574,7 +579,7 @@ export class Slime {
 }
 
 /** A window of light that hugs whatever the outline is doing, and a dot after it. */
-function shine(S: Slime, pen: Pen, P: Pt[], style: 1 | 2) {
+function shine(S: Slime, pen: Pen, P: Pt[], style: number) {
   const c = pen.ctx,
     n = P.length,
     [lx, ly] = pen.light
@@ -622,14 +627,14 @@ function shine(S: Slime, pen: Pen, P: Pt[], style: 1 | 2) {
     w = d * (style === 2 ? 0.5 : 0.36)
   const M = I.map((i) => [P[i][0] - N[i][0] * d, P[i][1] - N[i][1] * d])
   if (M.length > 3) {
-    c.fillStyle = S.mat.hl || '#fffaf0'
+    c.fillStyle = S.mat.hl
     c.globalAlpha = 0.94
     pen.ribbon(
       M,
       I.map((i) => N[i]),
       M.map((_, k) => w * Math.sin((Math.PI * (k + 0.1)) / (M.length - 0.8)) ** 0.7),
       false,
-      S.mat.hl || '#fffaf0',
+      S.mat.hl,
     )
     const J = run(-0.62, 0.86),
       e = J.map((i) => [i, Math.abs(rel[i] - 0.72)])

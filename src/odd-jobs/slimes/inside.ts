@@ -1,10 +1,10 @@
-// What floats in the middle of a slime.
+// What floats in the middle of a slime. What it is and where it sits comes from Blender.
 import { lerp, rnd } from './math'
 import { CY, DARK, NL } from './body'
 import { curve, oval } from './lines'
 import { put } from './pen'
-import { COLS } from './looks'
-import { DRAW } from './drawings'
+import { LOOSE, PLACE, thing } from './blender'
+import { DRAW, drawLoose } from './drawings'
 import type { Slime } from './slime'
 import type { Pt, InsideName, Inside } from './types'
 
@@ -23,10 +23,10 @@ export const INSIDE: Record<InsideName, Inside> = {
   bubbles: {
     label: 'Bubbles',
     draw(S, pen) {
-      for (let i = 0; i < 9; i++) {
-        const u = (S.t * 0.13 * (0.6 + rnd(i, 1)) + rnd(i, 2)) % 1,
-          p = slosh(S, S.at(0.06 + 0.8 * u, i * 2.4, 0.7 * rnd(i, 3)), 0.5),
-          r = (2.5 + 5 * rnd(i, 4)) * (0.6 + u * 0.6)
+      for (const { i, h, a, r: out, k } of LOOSE.bubbles) {
+        const u = (S.t * 0.13 * (0.6 + rnd(i, 1)) + (h - 0.06) / 0.8 + 1) % 1,
+          p = slosh(S, S.at(0.06 + 0.8 * u, a, out), 0.5),
+          r = k * (0.6 + u * 0.6)
         pen.ctx.fillStyle = S.col[2]
         pen.ctx.beginPath()
         const P = oval(p[0] + 2 * Math.sin(S.t * 2 + i), p[1], r, r)
@@ -39,28 +39,15 @@ export const INSIDE: Record<InsideName, Inside> = {
   fruit: {
     label: 'Fruit',
     draw(S, pen) {
-      byDepth(
-        (
-          [
-            ['slice', 0.34, 2.05, 0.6],
-            ['strawberry', 0.55, -2.2, 0.45],
-            ['berry', 0.16, -1.75, 0.7],
-            ['berry', 0.72, 2, 0.3],
-            ['slice', 0.62, 2.9, 0.5],
-            ['berry', 0.2, 2.2, 0.6],
-          ] as const
-        ).map(([n, h, a, r], i) => ({ n, i, p: slosh(S, S.at(h, a, r), 0.7 + 0.3 * rnd(i)) })),
-      ).forEach(({ n, i, p }) =>
-        DRAW[n](
-          put(
-            pen,
-            p[0],
-            p[1],
-            S.sl.x * 0.02 + i + 0.15 * Math.sin(S.t + i),
-            S.R / 62,
-            (S.R / 62) * (n === 'slice' ? 0.82 : 1),
-          ),
-        ),
+      byDepth(LOOSE.fruit.map((o) => ({ ...o, p: slosh(S, S.at(o.h, o.a, o.r), 0.7 + 0.3 * rnd(o.i)) }))).forEach(
+        ({ n, i, q, k, p }) => {
+          const z = (k * S.R) / 62
+          drawLoose(
+            put(pen, p[0], p[1], S.sl.x * 0.02 + q + 0.15 * Math.sin(S.t + i), z, z * (n === 'slice' ? 0.82 : 1)),
+            n,
+            S.t,
+          )
+        },
       )
     },
   },
@@ -86,7 +73,7 @@ export const INSIDE: Record<InsideName, Inside> = {
             false,
             3,
           ),
-          { lw: pen.inn * 2.6, ink: '#5c9a6a' },
+          { lw: pen.inn * 2.6, ink: PLACE.weed },
         )
       }
       if (S.act) return
@@ -126,21 +113,17 @@ export const INSIDE: Record<InsideName, Inside> = {
   bones: {
     label: 'A skeleton',
     draw(S, pen) {
-      const L = (
-        [
-          ['bone', 0.16, 1.3, 0.6, 0.4],
-          ['bone', 0.12, -1.4, 0.5, -0.5],
-          ['rib', 0.24, 2.8, 0.25, 0],
-          ['rib', 0.14, 2.8, 0.25, 0.1],
-          ['bone', 0.62, 2.6, 0.55, 1.1],
-        ] as const
-      ).map(([n, h, a, r, q], i) => ({ n, q, p: slosh(S, S.at(h, a, r), 0.6 + 0.4 * rnd(i)) }))
-      byDepth(L).forEach(({ n, q, p }) =>
-        DRAW[n](put(pen, p[0], p[1], q + S.sl.x * 0.015 + 0.1 * Math.sin(S.t * 0.8 + q * 4), S.R / 66)),
+      const L = LOOSE.bones
+        .filter((o) => o.n !== 'skull')
+        .map((o) => ({ ...o, p: slosh(S, S.at(o.h, o.a, o.r), 0.6 + 0.4 * rnd(o.i)) }))
+      byDepth(L).forEach(({ n, q, k, p }) =>
+        drawLoose(put(pen, p[0], p[1], q + S.sl.x * 0.015 + 0.1 * Math.sin(S.t * 0.8 + q * 4), (k * S.R) / 62), n, S.t),
       )
     },
     over(S, pen) {
-      const p = slosh(S, S.at(0.5, 0, 0.3), 0.8)
+      const o = LOOSE.bones.find((o) => o.n === 'skull')
+      if (!o) return
+      const p = slosh(S, S.at(o.h, o.a, o.r), 0.8)
       DRAW.skull(
         put(
           pen,
@@ -157,64 +140,47 @@ export const INSIDE: Record<InsideName, Inside> = {
   pockets: {
     label: 'Lost things',
     draw(S, pen) {
-      byDepth(
-        (
-          [
-            ['boot', 0.22, 1.7, 0.55, 0.3],
-            ['key', 0.64, -1.9, 0.45, 0.7],
-            ['coin', 0.14, -0.9, 0.7, 0],
-            ['button', 0.3, 0.3, 0.6, 0],
-            ['spoon', 0.55, 2.6, 0.5, -0.5],
-            ['coin', 0.78, 1, 0.3, 0],
-            ['coin', 0.1, 0.6, 0.75, 0.3],
-          ] as const
-        ).map(([n, h, a, r, q], i) => ({ n, q, i, p: slosh(S, S.at(h, a, r), 0.5 + 0.5 * rnd(i)) })),
-      ).forEach(({ n, q, i, p }) => {
-        if (S.act && i === 1) return
-        const k = S.R / 64,
-          e = n === 'coin' ? Math.cos(S.t * 0.8 + i) : 1
-        DRAW[n](
-          put(
-            pen,
-            p[0],
-            p[1],
-            q + S.sl.x * 0.02 + 0.12 * Math.sin(S.t * 0.7 + i),
-            k,
-            k * (Math.abs(e) < 0.25 ? 0.25 : e),
-          ),
-        )
-      })
+      byDepth(LOOSE.pockets.map((o) => ({ ...o, p: slosh(S, S.at(o.h, o.a, o.r), 0.5 + 0.5 * rnd(o.i)) }))).forEach(
+        ({ n, q, i, k: k0, p }) => {
+          if (S.act && i === 1) return
+          const k = (k0 * S.R) / 62,
+            e = n === 'coin' ? Math.cos(S.t * 0.8 + i) : 1
+          drawLoose(
+            put(
+              pen,
+              p[0],
+              p[1],
+              q + S.sl.x * 0.02 + 0.12 * Math.sin(S.t * 0.7 + i),
+              k,
+              k * (Math.abs(e) < 0.25 ? 0.25 : e),
+            ),
+            n,
+            S.t,
+          )
+        },
+      )
     },
     out(S, pen) {
       if (!S.act) return
       const p = toss(S, S.tr)
-      DRAW.key(put(pen, p[0], p[1], S.tr * 12, S.R / 64))
+      thing(put(pen, p[0], p[1], S.tr * 12, S.R / 64), 'key')
     },
   },
   babies: {
     label: 'Little ones',
     draw(S, pen) {
       byDepth(
-        [0, 1, 2, 3, 4, 5].map((i) => ({
-          i,
+        LOOSE.babies.map((o) => ({
+          ...o,
           p: slosh(
             S,
-            S.at(
-              0.12 + 0.6 * rnd(i, 3) + 0.05 * Math.sin(S.t * 1.1 + i * 2),
-              i * 1.9 + 0.3 * Math.sin(S.t * 0.5 + i),
-              0.62,
-            ),
+            S.at(o.h + 0.05 * Math.sin(S.t * 1.1 + o.i * 2), o.a + 0.3 * Math.sin(S.t * 0.5 + o.i), o.r),
             0.8,
           ),
         })),
-      ).forEach(({ i, p }) => {
+      ).forEach(({ i, k, col, p }) => {
         if (S.act && i === 1) return
-        DRAW.baby(
-          put(pen, p[0], p[1], 0.2 * Math.sin(S.t * 1.3 + i), 0.95 + 0.35 * rnd(i, 1)),
-          S.t + i,
-          Object.values(COLS)[[0, 6, 7, 4, 8, 14][i]],
-          S.noface,
-        )
+        DRAW.baby(put(pen, p[0], p[1], 0.2 * Math.sin(S.t * 1.3 + i), k * 2), S.t + i, col ?? S.col[2], S.noface)
       })
     },
     out(S, pen) {
@@ -226,33 +192,42 @@ export const INSIDE: Record<InsideName, Inside> = {
         hop = u > 0.3 && u < 0.72 ? Math.abs(Math.sin(((u - 0.3) / 0.42) * Math.PI * 3)) * 16 : 0,
         x = lerp(S.o[NL].x * 0.5, x1, n),
         y = lerp(y0, 0, n * n) - Math.sin(Math.PI * n) * 46 * (n < 1 ? 1 : 0) - 10 - hop
-      DRAW.baby(put(pen, x, y, n < 1 ? Math.sin(n * 6) * 0.4 : 0, 1.2), S.t * 2, COLS.tomato, S.noface)
+      DRAW.baby(
+        put(pen, x, y, n < 1 ? Math.sin(n * 6) * 0.4 : 0, 1.2),
+        S.t * 2,
+        LOOSE.babies[1].col ?? S.col[2],
+        S.noface,
+      )
     },
   },
   stars: {
     label: 'A night sky',
     draw() {},
     over(S, pen) {
-      for (let i = 0; i < 15; i++) {
-        const p = S.at(0.1 + 0.82 * ((i * 0.7549) % 1), i * 2.4 + S.t * 0.05, 0.84)
+      for (const { i, n, h, a, r, k } of LOOSE.stars) {
+        if (n !== 'star') continue
+        const p = S.at(h, a + S.t * 0.05, r)
         if (p[2] < -0.1 || (Math.abs(p[0]) < 26 && Math.abs(p[1] + S.H * 0.45) < 20)) continue
-        DRAW.star(put(pen, p[0], p[1], 0, 0.5 + 0.7 * rnd(i, 2)), 0.75 + 0.4 * Math.sin(S.t * 3 + i * 2) + S.trd * 0.9)
+        DRAW.star(put(pen, p[0], p[1], 0, (k * 54) / 62), 0.75 + 0.4 * Math.sin(S.t * 3 + i * 2) + S.trd * 0.9)
       }
-      const m = slosh(S, S.at(0.74, 0.75, 0.6), 0.6)
-      DRAW.moon(put(pen, m[0], m[1], 0.3 + 0.1 * Math.sin(S.t), 0.8))
+      const M = LOOSE.stars.find((o) => o.n === 'moon')
+      if (!M) return
+      const m = slosh(S, S.at(M.h, M.a, M.r), 0.6)
+      thing(put(pen, m[0], m[1], M.q + 0.1 * Math.sin(S.t), (M.k * 54) / 62), 'moon')
     },
   },
   bee: {
     label: 'A stuck bee',
     draw(S, pen) {
-      const p = slosh(S, S.at(0.68, 0.95, 0.62), 0.6)
+      const o = LOOSE.bee[0],
+        p = slosh(S, S.at(o.h, o.a, o.r), 0.6)
       DRAW.bee(
         put(
           pen,
           p[0] + 1.5 * Math.sin(S.t * 31),
           p[1] + 1.2 * Math.sin(S.t * 27),
-          -0.25 + 0.12 * Math.sin(S.t * 3),
-          (0.95 * S.R) / 60,
+          o.q + 0.12 * Math.sin(S.t * 3),
+          (o.k * S.R) / 62,
         ),
         S.t,
       )
@@ -269,9 +244,9 @@ export const INSIDE: Record<InsideName, Inside> = {
   eggs: {
     label: 'Tadpoles',
     draw(S, pen) {
-      for (let i = 0; i < 11; i++) {
-        const p = slosh(S, S.at(0.1 + 0.75 * rnd(i, 5), i * 2.4 + 0.4 * Math.sin(S.t * 0.6 + i), 0.68), 0.5)
-        pen.shape(oval(p[0], p[1], 9, 9), { fill: S.col[2], cut: 0, lw: pen.det })
+      for (const { i, h, a: a0, r, k } of LOOSE.eggs) {
+        const p = slosh(S, S.at(h, a0 + 0.4 * Math.sin(S.t * 0.6 + i), r), 0.5)
+        pen.shape(oval(p[0], p[1], k, k), { fill: S.col[2], cut: 0, lw: pen.det })
         const a = S.t * (0.5 + rnd(i, 2)) + i,
           w = Math.sin(S.t * 9 + i) * 2
         pen.stroke(
