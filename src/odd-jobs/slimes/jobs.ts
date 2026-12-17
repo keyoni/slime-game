@@ -4,7 +4,8 @@ import { DARK } from './body'
 import { curve, oval } from './lines'
 import { put } from './pen'
 import { COLS } from './looks'
-import { DRAW, FOOD, MID, POT, THING, piece, pot } from './drawings'
+import { PLACE, thing } from './blender'
+import { DRAW, FOOD, MID, THING, piece, pot } from './drawings'
 import { slosh } from './inside'
 import { dust } from './fx'
 import { Slime } from './slime'
@@ -37,7 +38,7 @@ export interface JobDef {
   name: string
   does: string
   tip: string
-  spec: Pick<SlimeSpec, 'shape' | 'mat' | 'col' | 'move' | 'feel' | 'H' | 'R'> & { top?: TopName }
+  spec: Pick<SlimeSpec, 'body' | 'shape' | 'mat' | 'move' | 'feel'> & { top?: TopName }
   start(J: Job): void
   /** Poked by a finger. */
   click(J: Job): void
@@ -57,7 +58,7 @@ export const JOBS: JobDef[] = [
     name: 'Mop',
     does: 'cleans',
     tip: 'Soaks up the mess, then squeezes it out as a neat block.',
-    spec: { shape: 'mound', H: 78, R: 66, mat: 'clear', col: 'soda', move: 'glide', feel: 'curious' },
+    spec: { body: 'mop', shape: 'mound', mat: 'clear', move: 'glide', feel: 'curious' },
     start(J) {
       J.mess = []
       J.dirt = []
@@ -70,7 +71,7 @@ export const JOBS: JobDef[] = [
     },
     work(J, dt) {
       const S = J.S
-      S.col = COLS.soda.map((c) => mix(c, '#8f7c52', Math.min(0.62, J.dirt.length * 0.13)))
+      S.col = S.body.col.map((c) => mix(c, PLACE.dirt_tint, Math.min(0.62, J.dirt.length * 0.13)))
       for (const c of J.clean) c.t += dt
       J.clean = J.clean.filter((c) => c.t < 1.4)
       if (J.phase === 'squeeze') {
@@ -144,7 +145,7 @@ export const JOBS: JobDef[] = [
             true,
             3,
           ),
-          { fill: ['#7d6340', '#6d7a3c', '#94603f'][i % 3], cut: 2, lw: pen.inn },
+          { fill: [PLACE.dirt_a, PLACE.dirt_b, PLACE.dirt_c][i % 3], cut: 2, lw: pen.inn },
         )
       })
     },
@@ -154,7 +155,7 @@ export const JOBS: JobDef[] = [
     name: 'Stew',
     does: 'cooks',
     tip: 'Its belly is the pot. It heats itself up and pops out soup.',
-    spec: { shape: 'gumdrop', H: 112, R: 64, mat: 'clear', col: 'honey', move: 'hop', feel: 'curious' },
+    spec: { body: 'stew', shape: 'gumdrop', mat: 'clear', move: 'hop', feel: 'curious' },
     start(J) {
       J.pile = ['spud', 'carrot', 'mush', 'carrot']
       J.soup = []
@@ -169,7 +170,7 @@ export const JOBS: JobDef[] = [
     work(J, dt) {
       const S = J.S
       J.heat += ((J.phase === 'cook' ? 1 : 0) - J.heat) * dt * (J.phase === 'cook' ? 0.9 : 1.6)
-      S.col = [COLS.honey, COLS.tomato].reduce((a, b) => a.map((c, i) => mix(c, b[i], J.heat * 0.75)))
+      S.col = [S.body.col, COLS.tomato].reduce((a, b) => a.map((c, i) => mix(c, b[i], J.heat * 0.75)))
       S.feel = J.phase === 'roam' && !J.soup.length ? 'curious' : null
       if (J.phase === 'roam') {
         if (J.soup.length >= 3 && !J.fly.length) return J.to('cook')
@@ -223,35 +224,11 @@ export const JOBS: JobDef[] = [
       }
     },
     back(J, pen) {
-      const q = put(pen, -160, 0)
-      q.poly(
-        [
-          [-34, -22],
-          [34, -22],
-          [28, 8],
-          [-28, 8],
-        ],
-        { fill: '#8a5f3e', cut: 0 },
-      )
+      thing(put(pen, -160, 0), 'crate_back')
       J.pile
         .slice(0, 6)
         .forEach((f, i) => THING[f](put(pen, -180 + (i % 3) * 20, -24 - (i > 2 ? 13 : 0), ((i % 3) - 1) * 0.4)))
-      q.shape(
-        [
-          [-36, -18, 1],
-          [36, -18, 1],
-          [30, 10, 1],
-          [-30, 10, 1],
-        ],
-        { fill: '#b98250', cut: 5 },
-      )
-      q.line(
-        [
-          [-33, -5],
-          [33, -6],
-        ],
-        { lw: 1.4 },
-      )
+      thing(put(pen, -160, 0), 'crate')
       for (let i = 0; i < J.shown; i++) THING.bowl(put(pen, 112 + i * 44, -10 + (i % 2) * 7), J.S.t + i)
     },
     belly(J, pen) {
@@ -273,7 +250,7 @@ export const JOBS: JobDef[] = [
               true,
               3,
             ),
-            { fill: '#ffd45e', cut: 0, lw: pen.inn },
+            { fill: PLACE.flame, cut: 0, lw: pen.inn },
           )
         }
       for (let i = 0; i < 8 * h; i++) {
@@ -293,7 +270,7 @@ export const JOBS: JobDef[] = [
     name: 'Brick',
     does: 'builds',
     tip: 'Eats sand, presses it into bricks and spits a house together.',
-    spec: { shape: 'cube', H: 84, R: 44, mat: 'goo', col: 'rose', move: 'tick', feel: 'curious' },
+    spec: { body: 'brick', shape: 'cube', mat: 'goo', move: 'tick', feel: 'curious' },
     start(J) {
       J.laid = 0
       J.x = -62
@@ -357,33 +334,7 @@ export const JOBS: JobDef[] = [
       }
     },
     back(J, pen) {
-      pen.shape(
-        curve(
-          [
-            [-196, 6, 1],
-            [-178, -22],
-            [-158, -40],
-            [-136, -20],
-            [-118, 6, 1],
-            [-156, 12],
-          ],
-          true,
-          4,
-        ),
-        { fill: '#f0d597', cut: 8 },
-      )
-      for (const [x, y] of [
-        [-160, -18],
-        [-148, -6],
-        [-172, -3],
-      ])
-        pen.stroke(
-          [
-            [x, y],
-            [x + 3, y],
-          ],
-          { lw: pen.det * 2 },
-        )
+      thing(put(pen, -156, 0), 'sand_pile')
       const c = J.crash,
         n = c ? 10 : J.laid
       for (let i = 0; i < n; i++) {
@@ -402,40 +353,17 @@ export const JOBS: JobDef[] = [
         pen.ctx.globalAlpha = 1
       }
       if (J.laid >= 10) {
-        const q = put(pen, 112, 0)
-        q.shape(
-          [
-            [-13, 0, 1],
-            [-13, -24],
-            [0, -35],
-            [13, -24],
-            [13, 0, 1],
-          ],
-          { fill: '#f5cf5f', cut: 4 },
-        )
-        q.line(
-          [
-            [0, -123],
-            [0, -152],
-          ],
-          { lw: 2.6 },
-        )
-        q.shape(
-          [
-            [0, -152, 1],
-            [13, -149 + 2 * Math.sin(J.S.t * 5)],
-            [26, -146 + 3 * Math.sin(J.S.t * 5 - 1), 1],
-            [0, -136, 1],
-          ],
-          { fill: '#e0604a', cut: 0 },
-        )
+        thing(put(pen, 112, 0), 'door')
+        thing(put(pen, 112, 0), 'flag', {
+          warp: { cloth: (x, y) => [x, y + 3 * clamp(x / 26, 0, 1) * Math.sin(J.S.t * 5 - x / 26)] },
+        })
       }
     },
     belly(J, pen) {
       if (J.sand)
         for (let i = 0; i < 16; i++) {
           const p = slosh(J.S, J.S.at(0.1 + 0.4 * rnd(i, 2), i * 2.4, 0.7 * rnd(i, 4)), 0.8)
-          pen.ctx.fillStyle = '#fbe6ae'
+          pen.ctx.fillStyle = PLACE.sand_grain
           pen.ctx.beginPath()
           pen.path(oval(p[0], p[1], 3.4, 3))
           pen.ctx.fill()
@@ -447,7 +375,7 @@ export const JOBS: JobDef[] = [
     name: 'Zip',
     does: 'gives energy',
     tip: 'Shivers until it is full, then zaps the lamps and everyone works faster.',
-    spec: { shape: 'gumdrop', H: 84, R: 52, mat: 'jelly', col: 'custard', move: 'jitter', feel: 'curious' },
+    spec: { body: 'zip', shape: 'gumdrop', mat: 'jelly', move: 'jitter', feel: 'curious' },
     start(J) {
       J.q = 0.55
       J.bolts = 0
@@ -462,8 +390,8 @@ export const JOBS: JobDef[] = [
         J.q += dt * 0.085
         const q = Math.min(1, J.q)
         S.col = [
-          ['#e6dcc0', '#b5a68c', '#f6efda'],
-          ['#ffd93b', '#ee9d2b', '#fff6ae'],
+          [PLACE.zip_tired, PLACE.zip_tired_shade, PLACE.zip_tired_glow],
+          [PLACE.zip_full, PLACE.zip_full_shade, PLACE.zip_full_glow],
         ].reduce((a, b) => a.map((c, i) => mix(c, b[i], q)))
         S.feel = q < 0.35 ? 'sleepy' : null
         S.push.x = 0.05 * q * q * Math.sin(S.t * 44)
@@ -491,7 +419,7 @@ export const JOBS: JobDef[] = [
       const S = J.S,
         p = slosh(S, S.at(0.5, 0, 0), 0.7),
         q = Math.min(1, J.q)
-      THING.bolt(put(pen, p[0], p[1], 0.1 * Math.sin(S.t * 2), 0.45 + 0.75 * q), mix('#d8cba6', '#fffbe0', q))
+      THING.bolt(put(pen, p[0], p[1], 0.1 * Math.sin(S.t * 2), 0.45 + 0.75 * q), mix(PLACE.bolt_off, PLACE.bolt_on, q))
     },
     front(J, pen) {
       if (J.spark) {
@@ -508,7 +436,7 @@ export const JOBS: JobDef[] = [
     name: 'Sprig',
     does: 'grows food',
     tip: 'Waters the plants. Ripe carrots hop over to Stew.',
-    spec: { shape: 'gumdrop', H: 88, R: 50, mat: 'jelly', col: 'mint', top: 'sprout', move: 'hop', feel: 'happy' },
+    spec: { body: 'sprig', shape: 'gumdrop', mat: 'jelly', top: 'sprout', move: 'hop', feel: 'happy' },
     start(J) {
       J.plots = [-150, -10, 130].map((x, i) => ({ x, g: [0.55, 0.2, 0.8][i] }))
       J.x = 60
@@ -565,44 +493,10 @@ export const JOBS: JobDef[] = [
     },
     back(J, pen) {
       for (const p of J.plots) {
-        pen.shape(
-          curve(
-            oval(p.x, 4, 34, 10, 0, 10).map((q, i) => [q[0], q[1] + (i % 2) * 2]),
-            true,
-            3,
-          ),
-          { fill: '#9a6f4c', cut: 3 },
-        )
+        thing(put(pen, p.x, 0), 'soil')
         const g = Math.min(1, p.g),
           q = put(pen, p.x, 0, 0.06 * Math.sin(J.S.t * 2 + p.x), 0.35 + 0.95 * g)
-        if (g > 0.06) {
-          if (g > 0.55)
-            q.shape(
-              [
-                [-9 * g, 2, 1],
-                [-8 * g, -7],
-                [0, -10],
-                [8 * g, -7],
-                [9 * g, 2, 1],
-              ],
-              { fill: '#f08a3c', cut: 3 },
-            )
-          for (const [a, l] of [
-            [-0.75, 25],
-            [0.75, 24],
-            [-0.28, 36],
-            [0.3, 34],
-          ])
-            q.shape(
-              [
-                [0, -6, 1],
-                [Math.sin(a) * l - 6, -l * 0.7],
-                [Math.sin(a) * l, -l - 5, 1],
-                [Math.sin(a) * l + 6, -l * 0.7],
-              ],
-              { fill: Math.abs(a) > 0.5 ? '#7da345' : '#9cc65a', cut: 3 },
-            )
-        }
+        if (g > 0.06) thing(q, 'carrot_plant', { skip: g > 0.55 ? [] : ['root'], warp: { root: (x, y) => [x * g, y] } })
       }
     },
   },
@@ -611,7 +505,7 @@ export const JOBS: JobDef[] = [
     name: 'Patch',
     does: 'mends',
     tip: 'Swallows broken things and glues them whole, with gold in the cracks.',
-    spec: { shape: 'mound', H: 98, R: 70, mat: 'jelly', col: 'berry', move: 'hop', feel: 'shy' },
+    spec: { body: 'patch', shape: 'mound', mat: 'jelly', move: 'hop', feel: 'shy' },
     start(J) {
       J.x = -70
       J.c = 0
@@ -623,7 +517,7 @@ export const JOBS: JobDef[] = [
     },
     work(J, dt) {
       const S = J.S,
-        col = ['#5aa8ba', '#f0a04a', '#a98bdb'][J.c % 3]
+        col = [PLACE.pot_a, PLACE.pot_b, PLACE.pot_c][J.c % 3]
       J.color = col
       S.feel = null
       if (J.phase === 'roam') {
@@ -684,22 +578,7 @@ export const JOBS: JobDef[] = [
       }
     },
     back(J, pen) {
-      const q = put(pen, 118, 0)
-      q.shape(
-        [
-          [-34, -14, 1],
-          [34, -14, 1],
-          [30, 8, 1],
-          [-30, 8, 1],
-        ],
-        { fill: '#b98250', cut: 6 },
-      )
-      q.poly(oval(0, -14, 35, 7), { fill: '#e0b27a', cut: 0 })
-      q.line([
-        [-14, -14],
-        [0, -11],
-        [14, -14],
-      ])
+      thing(put(pen, 118, 0), 'table')
       const col = J.color
       J.out.forEach((b, i) => {
         if (!b.gone) piece(pen, i, b.x, b.y, b.r, col)
@@ -751,7 +630,7 @@ function zig(pen: Pen, a: Pt, b: Pt, n: number, seed: number, w = 1) {
   }
   P.push(b)
   pen.stroke(P, { lw: 3.4 * w, ink: DARK })
-  pen.stroke(P, { lw: 2 * w, ink: '#ffe45c' })
+  pen.stroke(P, { lw: 2 * w, ink: PLACE.spark })
 }
 
 /** A slime at work in its own small spot. */
@@ -797,7 +676,7 @@ export class Job {
   out: { x: number; y: number; r: number; gone?: boolean }[] = []
   swallowed = 0
   c = 0
-  color = '#5aa8ba'
+  color = PLACE.pot_a
   whole = false
   gleam = 0
 
@@ -841,11 +720,11 @@ export class Job {
         x: -170 + 290 * ((this.n * 0.618) % 1),
         a: 1,
         s: this.n,
-        c: ['#a8834f', '#8f9a48', '#b0664a'][this.n++ % 3],
+        c: [PLACE.mess_a, PLACE.mess_b, PLACE.mess_c][this.n++ % 3],
       })
   }
   bits() {
-    this.out = POT.map((_, i) => ({
+    this.out = MID.map((_, i) => ({
       x: 62 + i * 21 + 6 * rnd(i, this.n),
       y: 14 + 7 * (i % 2),
       r: (rnd(i, this.n + 2) - 0.5) * 4,

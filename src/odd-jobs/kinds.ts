@@ -1,14 +1,12 @@
 // What the game is made of: the slimes, what they eat, and the broken things people bring in.
 // Everything here is data plus a small drawing. To add a worker: a feed, a kind, and at least one item with its need.
-import { DRAW, MID, POT, THING, curve, lerp, mix, oval, piece, pot, put, rnd, slosh, sm } from './slimes'
+import { DARK, DRAW, MID, THING, curve, lerp, mix, oval, piece, pot, put, rnd, slosh, sm } from './slimes'
 import type { Pen, Sheet, Slime, SlimeSpec } from './slimes'
 
 export type Need = 'wash' | 'mend' | 'tend' | 'light'
 export type FeedId = 'grime' | 'sap' | 'herb' | 'ember'
 export type KindId = 'dew' | 'mop' | 'patch' | 'sprig' | 'wick'
 export type ItemId = 'shirt' | 'kettle' | 'pot' | 'boot' | 'plant' | 'lantern'
-
-const DARK = '#2c2034'
 
 // ---- feed --------------------------------------------------------------------------------------
 export const FEEDS: Record<FeedId, { name: string; makes: KindId; draw(q: Sheet, t: number): void }> = {
@@ -40,7 +38,7 @@ export const ITEMS: Record<ItemId, { name: string; need: Need; pay: number; draw
   } },
   pot: { name: 'a smashed pot', need: 'mend', pay: 8, draw(pen, x, y, r, k, f, c, t) {
     const col = GLAZE[c % 4], u = sm(.15, .85, f); if (u >= 1) return pot(pen, x, y, col, true, k, r)
-    for (let i = 0; i < POT.length; i++) { const a = i * 1.05 + t * 1.4 * (f > 0 ? 1 : 0), far = f > 0 ? 26 : 0, sx = f > 0 ? Math.cos(a) * far : (i - 2.5) * 11, sy = f > 0 ? Math.sin(a) * far * .8 : 16 - (i % 2) * 11; piece(pen, i, x + lerp(sx, MID[i][0], u) * k, y + lerp(sy, MID[i][1], u) * k, (1 - u) * (rnd(i, 5) - .5) * 4, col, k) }
+    for (let i = 0; i < MID.length; i++) { const a = i * 1.05 + t * 1.4 * (f > 0 ? 1 : 0), far = f > 0 ? 26 : 0, sx = f > 0 ? Math.cos(a) * far : (i - 2.5) * 11, sy = f > 0 ? Math.sin(a) * far * .8 : 16 - (i % 2) * 11; piece(pen, i, x + lerp(sx, MID[i][0], u) * k, y + lerp(sy, MID[i][1], u) * k, (1 - u) * (rnd(i, 5) - .5) * 4, col, k) }
   } },
   boot: { name: 'a split boot', need: 'mend', pay: 6, draw(pen, x, y, r, k, f, c) {
     const q = put(pen, x, y + 4 * k, r, k * 1.15), col = ['#9a6040', '#6f7f8a', '#b0664a', '#7d6a9a'][c % 4], gap = 11 * (1 - f)
@@ -79,22 +77,22 @@ const ring = (S: Slime, pen: Pen, n: number, max: number, speed: number) => { fo
 export const KINDS: Record<KindId, Kind> = {
   dew: { name: 'Dew', does: 'is not anything yet', line: 'A plain slime. It turns into whatever it eats three of.', need: null, eats: null, spec: { ...base, shape: 'gumdrop', H: 80, R: 54, mat: 'clear', col: 'pearl', move: 'hop' },
     inside(S, pen) { ring(S, pen, 3, 4, .12) } },
-  mop: { name: 'Mop', does: 'washes things', line: 'Clouds over with the dirt it takes in, then clears again.', need: 'wash', eats: 'grime', spec: { ...base, shape: 'mound', H: 92, R: 74, mat: 'clear', col: 'soda', move: 'glide' },
+  mop: { name: 'Mop', does: 'washes things', line: 'Clouds over with the dirt it takes in, then clears again.', need: 'wash', eats: 'grime', spec: { ...base, body: 'mop', size: 1.15, shape: 'mound', mat: 'clear', move: 'glide' },
     inside(S, pen, w) {
       ring(S, pen, w ? 9 : 3, w ? 7 : 5, w ? .5 : .12); if (w) carried(S, pen, w, .98)
       const d = w ? Math.min(1, w.f * 1.6) * (1 - sm(.75, 1, w.f)) : 0, n = w ? 7 : 2; for (let i = 0; i < n; i++) { const k = w ? d : .8, p = at(S, .1 + .55 * rnd(i, 7), i * 2.2 + S.t * (w ? 1.3 : .2), .66, .9); if (k > .05) pen.shape(curve([[p[0] - 7 * k, p[1]], [p[0] - 2 * k, p[1] - 5 * k], [p[0] + 7 * k, p[1] - 2 * k], [p[0] + 3 * k, p[1] + 5 * k]], true, 3), { fill: ['#7d6340', '#6d7a3c', '#94603f'][i % 3], cut: 1, lw: pen.inn }) }
     } },
-  patch: { name: 'Patch', does: 'mends things', line: 'Sticky all the way through. Leaves gold in the cracks.', need: 'mend', eats: 'sap', spec: { ...base, shape: 'mound', H: 106, R: 72, mat: 'jelly', col: 'berry', move: 'hop' },
+  patch: { name: 'Patch', does: 'mends things', line: 'Sticky all the way through. Leaves gold in the cracks.', need: 'mend', eats: 'sap', spec: { ...base, body: 'patch', size: 1.08, shape: 'mound', mat: 'jelly', move: 'hop' },
     inside(S, pen, w) {
       if (w) { carried(S, pen, w, .95, .44); for (const s of [0, 1]) { const P: number[][] = []; for (let i = 0; i <= 14; i++) { const a = S.t * 2.6 + s * 3.1 + i * .13; P.push(at(S, .4 + .16 * Math.sin(a * 1.3 + s), a, .6, .8)) } pen.stroke(P, { lw: pen.inn * 2.6, ink: '#ffd45e' }) } return }
       const p = at(S, .4, .5 * Math.sin(S.t * .5), .2), q = put(pen, p[0], p[1], .3 * Math.sin(S.t * .9), 1); q.poly([[-9, -11], [9, -11], [9, 11], [-9, 11]], { fill: '#f5c64e', cut: 3 }); for (const y of [-6, -1, 4]) q.line([[-9, y + 1], [9, y - 1]], { ink: '#b9822c', lw: 1.6 }); q.poly([[-13, -15], [13, -15], [12, -10], [-12, -10]], { fill: '#b98250', cut: 1 }); q.poly([[-12, 10], [12, 10], [13, 15], [-13, 15]], { fill: '#b98250', cut: 1 })
     } },
-  sprig: { name: 'Sprig', does: 'looks after plants', line: 'Holds wilted things in its middle until they feel better.', need: 'tend', eats: 'herb', spec: { ...base, shape: 'gumdrop', H: 104, R: 62, mat: 'jelly', col: 'mint', top: 'sprout', move: 'hop' },
+  sprig: { name: 'Sprig', does: 'looks after plants', line: 'Holds wilted things in its middle until they feel better.', need: 'tend', eats: 'herb', spec: { ...base, body: 'sprig', size: 1.2, shape: 'gumdrop', mat: 'jelly', top: 'sprout', move: 'hop' },
     inside(S, pen, w) {
       if (w) carried(S, pen, w, .98, .4); const n = w ? 7 : 1
       for (let i = 0; i < n; i++) { const a = S.t * (w ? 1.5 : .4) + i * .9, p = at(S, w ? .2 + .5 * rnd(i, 4) : .34, a, w ? .66 : .2); w ? pen.shape(oval(p[0], p[1], 3.2, 4.6), { fill: '#cdeffa', cut: 0, lw: pen.inn }) : put(pen, p[0], p[1], .5 * Math.sin(S.t * .7), 1).shape([[0, -13, 1], [10, 0], [7, 11], [-7, 11], [-10, 0]], { fill: '#a8764a', cut: 4 }) }
     } },
-  wick: { name: 'Wick', does: 'lights lanterns', line: 'Melts a little every evening. Never seems to get smaller.', need: 'light', eats: 'ember', spec: { ...base, shape: 'tall', H: 128, R: 52, mat: 'jelly', col: 'cream', top: 'wick', move: 'ooze' },
+  wick: { name: 'Wick', does: 'lights lanterns', line: 'Melts a little every evening. Never seems to get smaller.', need: 'light', eats: 'ember', spec: { ...base, shape: 'tall', H: 128, R: 52, mat: 'jelly', col: 'candle', top: 'wick', move: 'ooze' },
     inside(S, pen, w) {
       const p = at(S, .42, 0, 0, .5), c = pen.ctx, b = 1 + .07 * Math.sin(S.t * 7); c.save(); for (const [r, a] of [[34, .35], [22, .45]]) { c.globalAlpha = a; c.fillStyle = '#ffd45e'; c.beginPath(); pen.path(oval(p[0], p[1], r * b, r * 1.35 * b)); c.fill() } c.restore()
       if (w) carried(S, pen, w, .85, .4); else put(pen, p[0], p[1] + 8, 0, .8 * b).shape([[-9, 8], [-9, -4], [Math.sin(S.t * 8) * 3, -24, 1], [9, -4], [9, 8], [0, 13]], { fill: '#f08a3c', cut: 0 })

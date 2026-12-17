@@ -2,12 +2,13 @@
 // cuts one hard shadow, and inks a clear line. Nothing here is an image.
 import { noise } from './math'
 import { DARK } from './body'
+import { LINES, PLACE } from './blender'
 import { curve } from './lines'
 import type { Pt } from './types'
 
-const INK = '#33233c'
+const INK = PLACE.ink_place
 
-const SHADE = '#a08cb4'
+const SHADE = PLACE.shade
 
 /** How a pen draws. Leave any of it out for the usual. */
 export interface PenOptions {
@@ -50,6 +51,7 @@ export interface ShapeOptions {
 }
 /** A pen moved to a place, turned and scaled: draw on it as if it sat at 0,0. */
 export interface Sheet {
+  pen: Pen
   /** Where a point on the sheet really is. */
   T(p: Pt): Pt
   /** A soft closed shape, a shape with the points just as they are, and a loose line. */
@@ -66,11 +68,11 @@ export class Pen {
   cel = true
   seed = 0
   drawing = 0
-  light = [-0.62, -0.78]
+  light = [LINES.light_x, LINES.light_y]
   drop = 12
   fine?: number
-  inn = 0.62
-  det = 0.45
+  inn = LINES.line_inside
+  det = LINES.line_detail
   constructor(
     readonly ctx: CanvasRenderingContext2D,
     o: PenOptions = {},
@@ -236,6 +238,7 @@ export const put = (pen: Pen, x: number, y: number, rot = 0, k = 1, kx = k): She
       return [x + u * c - v * s, y + u * s + v * c, p[2]]
     }
   return {
+    pen,
     T,
     shape: (P, o = {}) => pen.shape(curve(P.map(T), true, 3), { cut: 4, ...o, lw: pen.inn * (o.lw ?? 1.15) }),
     poly: (P, o = {}) => pen.shape(P.map(T), { cut: 3, ...o, lw: pen.inn * (o.lw ?? 1.15) }),
