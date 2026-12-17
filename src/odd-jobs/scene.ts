@@ -1,7 +1,6 @@
 // The place: a yard on the left, the open side of the shop on the right. Painted once, then reused every frame.
-import { COLS, PROPS, curve, hash, oval, put, rnd } from './slimes.js'
-import { Pen } from './slimes.js'
-import type { PenLike, Pt } from './slimes.js'
+import { COLS, PROPS, Pen, curve, hash, oval, put, rnd } from './slimes'
+import type { Pt } from './slimes'
 import { ITEMS, NEEDS } from './kinds'
 import type { FeedId, ItemId } from './kinds'
 
@@ -21,7 +20,7 @@ export const SOURCES: Record<FeedId, { x: number; y: number; at: Pt[] }> = {
 export const depth = (y: number) => .84 + .28 * Math.max(0, Math.min(1, (y - 640) / 300))
 
 const LINE = 2.3
-export const penOn = (c: CanvasRenderingContext2D, drawing = 0, w = LINE): PenLike => { const p = new Pen(c, { w, wob: 0, boil: 0, drawing }); p.inn = .62; p.det = .45; return p }
+export const penOn = (c: CanvasRenderingContext2D, drawing = 0, w = LINE): Pen => { const p = new Pen(c, { w, wob: 0, boil: 0, drawing }); p.inn = .62; p.det = .45; return p }
 const X0 = -900, X1 = W + 900, Y0 = -1700, Y1 = H + 1600
 
 export function paintPlace(c: CanvasRenderingContext2D) {
@@ -71,15 +70,15 @@ export function paintPlace(c: CanvasRenderingContext2D) {
 }
 
 /** The counter stands in front of the shopkeeper, so it is drawn after him. */
-export function paintCounter(p: PenLike) {
+export function paintCounter(p: Pen) {
   const c = p.ctx; c.save(); c.globalAlpha = .26; c.fillStyle = '#5a3c5c'; c.beginPath(); p.path(oval(1505, 786, 208, 24)); c.fill(); c.restore()
   p.shape([[1326, 664], [1660, 664], [1654, 786], [1332, 786]], { fill: '#b98250', cut: 12 }); for (const x of [1390, 1450, 1510, 1570, 1622]) p.stroke([[x, 680], [x, 782]], { lw: .6, ink: '#7c5236' }); p.shape(curve([[1306, 646, 1], [1680, 644, 1], [1686, 670, 1], [1300, 672, 1]], true, 6), { fill: '#e0b27a', cut: 6 })
 }
-export function paintBrazier(p: PenLike, t: number) {
+export function paintBrazier(p: Pen, t: number) {
   p.shape(curve([[652, 586, 1], [732, 586, 1], [718, 616], [692, 624], [666, 616]], true, 4), { fill: '#554657', cut: 7 }); for (const [a, b] of [[672, 660], [692, 692], [712, 724]]) p.stroke([[a, 618], [b, 646]], { lw: 2.6 }); p.shape(oval(692, 586, 41, 9), { fill: '#e4644a', cut: 2 }); void t
 }
 /** A note on the board: the thing drawn small, and what it needs. */
-export function paintNote(p: PenLike, i: number, item: ItemId, col: number, t: number, hot: boolean) {
+export function paintNote(p: Pen, i: number, item: ItemId, col: number, t: number, hot: boolean) {
   const x = 902 + (i % 4) * 75, y = 336 + (i % 2) * 8, r = (i % 2 ? 1 : -1) * .05, q = put(p, x, y, r, hot ? 1.08 : 1), need = ITEMS[item].need
   q.poly([[-33, -62], [33, -62], [33, 58], [-33, 58]], { fill: '#fffaf0', cut: 3, lw: 1 }); ITEMS[item].draw(p, q.T([0, -14])[0], q.T([0, -14])[1], r, .78, 0, col, t); const a = q.T([0, 36]); p.shape(oval(a[0], a[1], 15), { fill: NEEDS[need].col, cut: 0, lw: .6 }); NEEDS[need].draw(put(p, a[0], a[1], 0, .85)); p.shape(oval(q.T([0, -60])[0], q.T([0, -60])[1], 6), { fill: '#e0604a', cut: 2, lw: .7 })
 }

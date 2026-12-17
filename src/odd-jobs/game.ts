@@ -1,6 +1,6 @@
 // The rules. No drawing here: main.ts looks at this state and paints it.
-import { CAST, DRAW, Slime, clamp, put, sm } from './slimes.js'
-import type { PenLike, Pt } from './slimes.js'
+import { CAST, DRAW, Slime, clamp, put, sm } from './slimes'
+import type { FeelName, Pen, Pt } from './slimes'
 import { FEEDS, FEED_IDS, ITEMS, KINDS, NEEDS, workerFor } from './kinds'
 import type { FeedId, ItemId, KindId, Need, Work } from './kinds'
 import { SLOTS, SOURCES, STATIONS, W, WAIT, YARD, depth } from './scene'
@@ -12,7 +12,7 @@ export interface Actor {
   /** Which work stand it is on, or -1 for the yard. */
   station: number
   jobs: number; fed: number; ate: FeedId[]
-  go: boolean; tx: number; ty: number; think: number; turn: number; mood: string | null; moodT: number
+  go: boolean; tx: number; ty: number; think: number; turn: number; mood: FeelName | null; moodT: number
   work: (Work & { who: Visitor; t: number; d: number; phase: 'in' | 'work' | 'out' }) | null
   change: { to: KindId; t: number } | null; nudge: number
 }
@@ -22,7 +22,7 @@ export interface Visitor {
   /** Where the thing they brought is now. */
   thing: 'carried' | 'air' | 'counter' | 'slime'; fixed: number; glad: boolean
 }
-export interface Flight { draw(pen: PenLike, x: number, y: number, u: number, t: number): void; a: Pt; b: () => Pt; d: number; h: number; t: number; then?: () => void }
+export interface Flight { draw(pen: Pen, x: number, y: number, u: number, t: number): void; a: Pt; b: () => Pt; d: number; h: number; t: number; then?: () => void }
 export interface Spark { x: number; y: number; t: number; d: number; r: number }
 interface Saved { v: 1; day: number; coins: number; slimes: { kind: KindId; jobs: number; fed: number; ate: FeedId[]; station: number }[]; pins: Order[]; stock: Record<FeedId, number>; embers: boolean; lit: boolean }
 
@@ -56,7 +56,7 @@ export class Game {
   add(kind: KindId, x: number, y: number): Actor { const a: Actor = { S: this.make(kind), kind, x, y, k: depth(y), station: -1, jobs: 0, fed: 0, ate: [], go: false, tx: x, ty: y, think: 1 + Math.random() * 3, turn: .2, mood: null, moodT: 0, work: null, change: null, nudge: 0 }; this.dress(a); this.slimes.push(a); return a }
   dress(a: Actor) { a.S.belly = (S, pen) => { KINDS[a.kind].inside(S, pen, a.work && a.work.phase !== 'in' ? a.work : null); a.ate.forEach((f, i) => { const p = S.at(.3 + .16 * i, i * 2.3 + S.t * .5, .45); FEEDS[f].draw(sheet(pen, p[0] + S.sl.x, p[1] + S.sl.y, Math.sin(S.t + i) * .5, .95), S.t) }) } }
   has(k: KindId) { return this.slimes.some(a => a.kind === k) }
-  feel(a: Actor, mood: string, t: number) { a.mood = mood; a.moodT = t }
+  feel(a: Actor, mood: FeelName, t: number) { a.mood = mood; a.moodT = t }
   at(a: { S: Slime; x: number; y: number; k: number }, h = .9): Pt { const p = a.S.at(h, 0, 0); return [a.x + p[0] * a.k, a.y - a.S.y * a.k + p[1] * a.k] }
 
   toss(f: Omit<Flight, 't'>) { this.flights.push({ ...f, t: 0 }) }
@@ -213,5 +213,5 @@ export class Game {
 }
 
 // small drawing helpers that things in flight need
-const sheet = (pen: PenLike, x: number, y: number, r: number, k: number) => put(pen, x, y, r, k)
-const coin = (pen: PenLike, x: number, y: number, u: number) => DRAW.coin(put(pen, x, y, u * 5, 1.1, 1.1 * Math.max(.25, Math.abs(Math.cos(u * 9)))))
+const sheet = (pen: Pen, x: number, y: number, r: number, k: number) => put(pen, x, y, r, k)
+const coin = (pen: Pen, x: number, y: number, u: number) => DRAW.coin(put(pen, x, y, u * 5, 1.1, 1.1 * Math.max(.25, Math.abs(Math.cos(u * 9)))))
